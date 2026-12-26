@@ -1,0 +1,16 @@
+# 本机运行记录与检验生成的截图
+**/日志/
+*.log
+**/检验/截图/
+**/检验/桌面版实机检验.mjs
+
+# 本地配置与开发环境
+.env
+.env.*
+!.env.example
+node_modules/
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
+desktop.ini

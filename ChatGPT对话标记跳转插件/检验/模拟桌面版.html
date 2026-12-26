@@ -1,0 +1,172 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ChatGPT</title>
+<!--
+  检验用模拟页：仿 ChatGPT 桌面版（app:// 壳页面）的结构。
+  和桌面版一致的地方：
+    - 网址始终不变，当前是哪个对话只看页面上「看得见的消息行」；
+    - 消息行是 div[data-history-message-id]，带 data-content-search-unit-key="对话id:消息id"，角色写在一行里的小标题 h4[data-conversation-role]；
+    - 切换对话时旧对话的 DOM 不卸载，只是不可见；
+    - 长对话只渲染视口附近的轮次（虚拟滚动）。
+  参数：threads=A:40,B:12,C:2   virtual=A（把 A 做成虚拟滚动）
+-->
+<style>
+  html, body { margin: 0; height: 100%; background: #212121; color: #ececec; font-family: -apple-system, "Segoe UI", "PingFang SC", "Microsoft YaHei", system-ui, sans-serif; }
+  #root { display: flex; height: 100vh; overflow: hidden; }
+  [hidden] { display: none !important; }   /* 带 display:flex 的元素要靠这句才藏得住（和桌面版一样：整页不滚动，只有对话自己在滚） */
+  nav.Navigation-bibgtK { flex: 0 0 260px; width: 260px; border-right: 1px solid #333; padding: 12px 8px; overflow-y: auto; box-sizing: border-box; }
+  nav button#back { background: none; border: 0; color: #ececec; font-size: 18px; cursor: pointer; padding: 4px 8px; }
+  .sidebar-item { padding: 6px 10px; border-radius: 8px; font-size: 14px; cursor: pointer; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .sidebar-item[data-app-action-sidebar-thread-active="true"] { background: #2f2f2f; }
+  main { flex: 1; min-width: 0; min-height: 0; display: flex; flex-direction: column; position: relative; overflow: hidden; }
+  #home { flex: 1; min-height: 0; display: flex; align-items: center; justify-content: center; }
+  #home .ProseMirror { width: 70%; min-height: 52px; border: 1px solid #444; border-radius: 24px; padding: 14px 18px; }
+  #panes { flex: 1; min-height: 0; display: flex; flex-direction: column; }
+  .threadPane { flex: 1; min-height: 0; display: flex; flex-direction: column; }
+  .threadPane[hidden] { display: none; }
+  .scrollContainer-fG6qEo { flex: 1; min-height: 0; overflow-y: auto; overflow-x: hidden; }
+  .transcriptContent-l_FOQD { position: relative; max-width: 760px; margin: 0 auto; padding: 24px 0 160px; }
+  .turns { position: relative; }
+  .vturn { padding: 6px 0; }
+  .sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); }
+  .bubble-vBnidZ { display: inline-block; background: #2f2f2f; border-radius: 16px; padding: 8px 14px; max-width: 70%; }
+  .items-end { display: flex; flex-direction: column; align-items: flex-end; gap: 8px; }
+  .MarkdownRoot-rZKhxa { font-size: 16px; line-height: 1.75; }
+  .MarkdownRoot-rZKhxa p { margin: 0 0 14px; }
+  .MarkdownRoot-rZKhxa ul { margin: 0 0 14px; padding-left: 24px; }
+  .MarkdownRoot-rZKhxa pre { background: #111; padding: 12px 14px; border-radius: 10px; margin: 0 0 14px; overflow: auto; }
+  .code-header { display: flex; justify-content: space-between; color: #999; font-size: 12px; margin-bottom: 8px; }
+  .code-header button { background: #333; color: #ddd; border: 0; border-radius: 6px; padding: 2px 8px; font-size: 12px; }
+</style>
+</head>
+<body>
+<div id="root">
+  <nav class="Navigation-bibgtK sidebar-foreground">
+    <button id="back" type="button" aria-label="返回 ChatGPT" hidden>‹</button>
+    <div data-sidebar-primary-navigation>
+      <div data-sidebar-nav-list>
+        <section data-app-action-sidebar-section data-app-action-sidebar-section-collapsed="false">
+          <button type="button" data-app-action-sidebar-section-toggle>对话</button>
+          <div id="threadList"></div>
+        </section>
+      </div>
+    </div>
+  </nav>
+  <main data-app-shell-main-surface data-codex-history-swipe-page>
+    <div id="home"><div class="ProseMirror" contenteditable="true" data-placeholder="询问任何问题"></div></div>
+    <div id="panes"></div>
+  </main>
+</div>
+<script>
+(function () {
+  const q = new URLSearchParams(location.search);
+  const defs = (q.get('threads') || 'A:40,B:12,C:2').split(',').map((s) => { const [id, n] = s.split(':'); return { id, n: parseInt(n || '2', 10) }; });
+  const VIRTUAL = new Set((q.get('virtual') || '').split(',').filter(Boolean));
+
+  let seed = 7;
+  const rnd = () => (seed = (seed * 1103515245 + 12345) & 0x7fffffff) / 0x7fffffff;
+  const TOPICS = ['贝叶斯定理', '梯度下降', '递归', '傅里叶变换', '数据库索引', '过拟合', '闭包', '熵'];
+  const WORDS = ['直观地说', '换句话说', '举个例子', '需要注意的是', '这里的本质是', '把它想成一个天平', '先看最简单的情况', '再往前推一步', '这正是关键所在', '和上一段对照着看'];
+  function fill(t, i, j) {
+    const topic = TOPICS[(i + t.charCodeAt(0)) % TOPICS.length];
+    let s = '';
+    const n = 3 + Math.floor(rnd() * 3);
+    for (let k = 0; k < n; k++) s += WORDS[(i + j + k) % WORDS.length] + '，' + topic + '在这个例子里表现为第 ' + ((i * 7 + j * 3 + k) % 97 + 1) + ' 号现象，把这一步拆开看一遍，前面的结论仍然成立。';
+    return s;
+  }
+  function answerHtml(t, i) {
+    let html = '';
+    html += '<p class="Paragraph-kKnbIo markdown-prose-text">〔' + t + i + 'P1〕' + fill(t, i, 1) + '</p>';
+    html += '<ul><li>〔' + t + i + 'L1〕' + fill(t, i, 11) + '</li><li>〔' + t + i + 'L2〕' + fill(t, i, 12) + '</li></ul>';
+    html += '<p class="Paragraph-kKnbIo markdown-prose-text">〔' + t + i + 'P2〕' + fill(t, i, 2) + '</p>';
+    html += '<pre><div class="code-header"><span>python</span><button type="button">Copy code</button></div><code>def step_' + i + '(x):\n    """〔' + t + i + 'C1〕示例代码"""\n    return x * ' + (i + 1) + ' + 0.5</code></pre>';
+    for (let p = 3; p <= 5; p++) html += '<p class="Paragraph-kKnbIo markdown-prose-text">〔' + t + i + 'P' + p + '〕' + fill(t, i, p) + '</p>';
+    return html;
+  }
+  function turnHtml(t, i) {
+    seed = (7919 * (i + 1) + t.charCodeAt(0) * 131) & 0x7fffffff;   // 每轮固定种子，内容可复现
+    return '<div class="vturn" data-virtualized-turn data-turn-index="' + i + '">'
+      + '<div data-turn-key="history-content:turn:' + t + '-turn-' + i + '"><div class="turn-BAkyy6" data-turn-transcript="collapsed"><div class="region-l0nj51" data-open="true">'
+      + '<div data-transcript-key="user-item-0"><div class="scroll-mt-4" data-history-message-id="' + t + '-u-' + i + '" data-content-search-unit-key="' + t + ':' + t + '-u-' + i + '" data-search-markdown="true" data-local-conversation-user-anchor="true">'
+      + '<h4 class="sr-only" data-conversation-role="user">你说：</h4>'
+      + '<div class="items-end"><div class="bubble-vBnidZ" data-user-message-bubble="true" data-user-message-has-prompt="true">〔U' + t + i + '〕第 ' + (i + 1) + ' 个问题：请讲讲' + TOPICS[(i + t.charCodeAt(0)) % TOPICS.length] + '，要举具体的例子。</div></div>'
+      + '</div></div>'
+      + '<div data-transcript-key="assistant-item" data-turn-response="answer"><div class="scroll-mt-4" data-history-message-id="msg_' + t + '-a-' + i + '" data-content-search-unit-key="' + t + ':msg_' + t + '-a-' + i + '" data-search-markdown="true">'
+      + '<h4 class="sr-only" data-conversation-role="assistant">ChatGPT 说：</h4>'
+      + '<div data-response-update-host="local" data-response-update-thread="thr-' + t + '" data-response-update-turn="' + t + '-turn-' + i + '" data-response-update-item="msg_' + t + '-a-' + i + '">'
+      + '<div class="group flex min-w-0 flex-col"><div class="MarkdownRoot-rZKhxa" data-markdown-text-style="assistant-message" data-selected-text-overlay-target="_r_' + t + i + '_">' + answerHtml(t, i) + '</div></div>'
+      + '</div></div></div>'
+      + '</div></div></div>';
+  }
+
+  const panes = document.getElementById('panes');
+  const list = document.getElementById('threadList');
+  const home = document.getElementById('home');
+  const back = document.getElementById('back');
+  const EST = 1500;   // 虚拟滚动时每一轮的估算高度
+  const threads = new Map();
+
+  for (const d of defs) {
+    const item = document.createElement('div');
+    item.className = 'sidebar-item';
+    item.id = 'side-' + d.id;
+    item.setAttribute('data-sidebar-archive-thread-id', d.id);
+    item.setAttribute('data-app-action-sidebar-thread-id', 'local:' + d.id);
+    item.setAttribute('data-app-action-sidebar-thread-kind', 'local');
+    item.setAttribute('data-app-action-sidebar-thread-host-id', 'local');
+    item.setAttribute('data-app-action-sidebar-thread-active', 'false');
+    item.setAttribute('data-app-action-sidebar-thread-pinned', 'false');
+    item.setAttribute('data-thread-title', '线程 ' + d.id + ' 的标题');
+    item.textContent = '线程 ' + d.id + ' 的标题';
+    list.appendChild(item);
+
+    const pane = document.createElement('div');
+    pane.className = 'threadPane';
+    pane.id = 'pane-' + d.id;
+    pane.setAttribute('data-thread-find-target', 'conversation');
+    pane.hidden = true;
+    pane.innerHTML = '<div class="scrollContainer-fG6qEo thread-scroll-container" data-mcp-app-scroll-host="true" data-app-action-timeline-scroll><div class="transcriptContent-l_FOQD"><div class="turns"></div></div></div>';
+    panes.appendChild(pane);
+    const scroller = pane.querySelector('.thread-scroll-container');
+    const turns = pane.querySelector('.turns');
+    const virtual = VIRTUAL.has(d.id);
+    const render = () => {
+      if (!virtual) { turns.innerHTML = Array.from({ length: d.n }, (_, i) => turnHtml(d.id, i)).join(''); return; }
+      const st = scroller.scrollTop, h = scroller.clientHeight;
+      const from = Math.max(0, Math.floor(st / EST) - 1), to = Math.min(d.n - 1, Math.ceil((st + h) / EST) + 1);
+      turns.replaceChildren();
+      for (let i = from; i <= to; i++) { const wrap = document.createElement('div'); wrap.style.cssText = 'position:absolute;left:0;right:0;top:' + (i * EST) + 'px'; wrap.innerHTML = turnHtml(d.id, i); turns.appendChild(wrap); }
+    };
+    if (virtual) { turns.style.height = d.n * EST + 'px'; scroller.addEventListener('scroll', () => requestAnimationFrame(render)); }
+    threads.set(d.id, { ...d, pane, scroller, render, virtual });
+    render();
+    item.addEventListener('click', () => openThread(d.id));
+  }
+  back.addEventListener('click', goHome);
+
+  function openThread(id) {
+    home.hidden = true; back.hidden = false;
+    for (const [tid, t] of threads) {
+      t.pane.hidden = tid !== id;
+      document.getElementById('side-' + tid).setAttribute('data-app-action-sidebar-thread-active', tid === id ? 'true' : 'false');
+    }
+    const t = threads.get(id);
+    t.scroller.scrollTop = t.scroller.scrollHeight;   // 和桌面版一样，打开时停在最新一轮
+    if (t.virtual) { requestAnimationFrame(t.render); }
+  }
+  function goHome() {
+    home.hidden = false; back.hidden = true;
+    for (const [tid, t] of threads) { t.pane.hidden = true; document.getElementById('side-' + tid).setAttribute('data-app-action-sidebar-thread-active', 'false'); }
+  }
+  window.__mock = {
+    openThread, goHome,
+    EST, defs,
+    visibleThreadId: () => { for (const [tid, t] of threads) if (!t.pane.hidden) return tid; return null; },
+  };
+})();
+</script>
+</body>
+</html>
