@@ -14,3 +14,7 @@ node_modules/
 .DS_Store
 Thumbs.db
 desktop.ini
+
+# 安装程序由 GitHub Releases 分发
+/ChatGPT对话标记跳转插件/*Setup*x64.exe
+**/.build-*/

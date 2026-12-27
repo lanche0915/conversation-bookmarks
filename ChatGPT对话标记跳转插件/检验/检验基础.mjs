@@ -61,7 +61,10 @@ export async function startServer(resolve, fallback) {
   });
   const port = await freePort();
   await new Promise((r) => server.listen(port, '127.0.0.1', r));
-  return { port, base: `http://127.0.0.1:${port}`, close: () => new Promise((r) => server.close(r)) };
+  return { port, base: `http://127.0.0.1:${port}`, close: () => new Promise((r) => {
+    server.close(r);
+    server.closeAllConnections();
+  }) };
 }
 
 // 把一个调试目标包装成 Page：求值、等待、导航、真实鼠标事件、截图

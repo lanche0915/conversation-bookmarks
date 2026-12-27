@@ -8,7 +8,7 @@
   检验用模拟页：仿 ChatGPT 桌面版（app:// 壳页面）的结构。
   和桌面版一致的地方：
     - 网址始终不变，当前是哪个对话只看页面上「看得见的消息行」；
-    - 消息行是 div[data-history-message-id]，带 data-content-search-unit-key="对话id:消息id"，角色写在一行里的小标题 h4[data-conversation-role]；
+    - 消息搜索键由轮次和消息 ID 组成。回答的 data-response-update-thread 才是对话 ID。
     - 切换对话时旧对话的 DOM 不卸载，只是不可见；
     - 长对话只渲染视口附近的轮次（虚拟滚动）。
   参数：threads=A:40,B:12,C:2   virtual=A（把 A 做成虚拟滚动）
@@ -90,13 +90,13 @@
     seed = (7919 * (i + 1) + t.charCodeAt(0) * 131) & 0x7fffffff;   // 每轮固定种子，内容可复现
     return '<div class="vturn" data-virtualized-turn data-turn-index="' + i + '">'
       + '<div data-turn-key="history-content:turn:' + t + '-turn-' + i + '"><div class="turn-BAkyy6" data-turn-transcript="collapsed"><div class="region-l0nj51" data-open="true">'
-      + '<div data-transcript-key="user-item-0"><div class="scroll-mt-4" data-history-message-id="' + t + '-u-' + i + '" data-content-search-unit-key="' + t + ':' + t + '-u-' + i + '" data-search-markdown="true" data-local-conversation-user-anchor="true">'
+      + '<div data-transcript-key="user-item-0"><div class="scroll-mt-4" data-history-message-id="' + t + '-u-' + i + '" data-content-search-unit-key="' + t + '-turn-' + i + ':' + t + '-u-' + i + '" data-search-markdown="true" data-local-conversation-user-anchor="true">'
       + '<h4 class="sr-only" data-conversation-role="user">你说：</h4>'
       + '<div class="items-end"><div class="bubble-vBnidZ" data-user-message-bubble="true" data-user-message-has-prompt="true">〔U' + t + i + '〕第 ' + (i + 1) + ' 个问题：请讲讲' + TOPICS[(i + t.charCodeAt(0)) % TOPICS.length] + '，要举具体的例子。</div></div>'
       + '</div></div>'
-      + '<div data-transcript-key="assistant-item" data-turn-response="answer"><div class="scroll-mt-4" data-history-message-id="msg_' + t + '-a-' + i + '" data-content-search-unit-key="' + t + ':msg_' + t + '-a-' + i + '" data-search-markdown="true">'
+      + '<div data-transcript-key="assistant-item" data-turn-response="answer"><div class="scroll-mt-4" data-history-message-id="msg_' + t + '-a-' + i + '" data-content-search-unit-key="' + t + '-turn-' + i + ':msg_' + t + '-a-' + i + '" data-search-markdown="true">'
       + '<h4 class="sr-only" data-conversation-role="assistant">ChatGPT 说：</h4>'
-      + '<div data-response-update-host="local" data-response-update-thread="thr-' + t + '" data-response-update-turn="' + t + '-turn-' + i + '" data-response-update-item="msg_' + t + '-a-' + i + '">'
+      + '<div data-response-update-host="local" data-response-update-thread="' + t + '" data-response-update-turn="' + t + '-turn-' + i + '" data-response-update-item="msg_' + t + '-a-' + i + '">'
       + '<div class="group flex min-w-0 flex-col"><div class="MarkdownRoot-rZKhxa" data-markdown-text-style="assistant-message" data-selected-text-overlay-target="_r_' + t + i + '_">' + answerHtml(t, i) + '</div></div>'
       + '</div></div></div>'
       + '</div></div></div>';
@@ -121,7 +121,23 @@
     item.setAttribute('data-app-action-sidebar-thread-pinned', 'false');
     item.setAttribute('data-thread-title', '线程 ' + d.id + ' 的标题');
     item.textContent = '线程 ' + d.id + ' 的标题';
-    list.appendChild(item);
+    const group = document.createElement('div');
+    group.dataset.sidebarProjectContainerId = d.id;
+    const project = document.createElement('button');
+    project.id = 'project-' + d.id;
+    project.dataset.appActionSidebarProjectId = 'project:' + d.id;
+    project.dataset.appActionSidebarProjectLabel = project.textContent = '项目 ' + d.id;
+    project.dataset.appActionSidebarProjectCollapsed = 'false';
+    project.onclick = () => {
+      item.hidden = !item.hidden;
+      project.dataset.appActionSidebarProjectCollapsed = String(item.hidden);
+    };
+    if (d.id === 'B') {
+      item.dataset.appActionSidebarThreadId = 'local:host:other-id';
+      item.dataset.sidebarArchiveThreadId = d.id;
+    }
+    group.append(project, item);
+    list.appendChild(group);
 
     const pane = document.createElement('div');
     pane.className = 'threadPane';

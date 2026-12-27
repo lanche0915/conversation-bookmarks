@@ -11,7 +11,7 @@ import { mkdtempSync, rmSync, cpSync, readFileSync, writeFileSync } from 'node:f
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { HERE, ROOT, sleep, createChecker, freePort, startServer, newPage, logPageEvents, connectBrowser } from './检验基础.mjs';
-import { scenarioBasic, scenarioVirtual, scenarioLegacy, scenarioPlain } from './场景.mjs';
+import { scenarioBasic, scenarioVirtual, scenarioLegacy, scenarioPlain, scenarioProjects } from './场景.mjs';
 
 const EXT_SRC = path.join(ROOT, '插件');
 const SHOTS = path.join(HERE, '截图');
@@ -69,6 +69,7 @@ try {
   };
 
   await scenarioBasic(ctx);
+  await scenarioProjects(ctx);
   await scenarioVirtual(ctx);
   await scenarioLegacy(ctx);
   await scenarioPlain(ctx, plainServer.base);

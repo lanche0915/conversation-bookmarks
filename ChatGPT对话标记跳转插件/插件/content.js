@@ -12,7 +12,7 @@
  *   - 长对话里较早的轮次不在 DOM 中（滚过去才渲染），跳转时按已知顺序分段搜寻。
  *   - 同一份脚本认得两种页面：
  *       网页版   chatgpt.com：article[data-turn] / [data-message-author-role]，对话 id 在网址里；
- *       桌面版   app:// 壳页面：[data-history-message-id] 消息行，网址不变，对话 id 取自看得见的消息行。
+ *       桌面版   app:// 壳页面：用回复的线程 ID 和侧栏定位对话，消息行的搜索键前缀仅代表轮次。
  *     桌面版由「桌面版/ChatGPT标记助手.mjs」通过调试通道注入，没有清单文件，所以高亮样式由脚本自己带上。
  */
 (() => {
@@ -24,6 +24,9 @@
   const HL_FLASH = 'cbkmFlash';
   const HL_FLASH_SOFT = 'cbkmFlashSoft';
   const DATA_KEY = 'cbkmData';
+  const JUMP_KEY = 'cbkmJump';
+  const THREAD = '[data-app-action-sidebar-thread-id]';
+  const PROJECT = '[data-app-action-sidebar-project-id]';
   const MAX_QUOTE = 300;
   const URL_POLL_MS = 500;
   // 网页版的消息选择器；桌面版的消息行选择器
@@ -45,6 +48,8 @@
   const HL = typeof CSS !== 'undefined' && CSS.highlights ? CSS.highlights : null;
   const HAS_HIGHLIGHT = typeof Highlight !== 'undefined';
   const HAS_CHROME_STORAGE = typeof chrome !== 'undefined' && !!(chrome.storage && chrome.storage.local);
+  const exitPolicy = !HAS_CHROME_STORAGE && typeof cbkmExitPolicy !== 'undefined' ? cbkmExitPolicy : null;
+  const UNDO_KEY = 'cbkmBeforeSession';
 
   // ===== 状态 =====
   const S = {
@@ -53,6 +58,8 @@
     conv: null,                       // 当前对话 id
     showHighlight: true,
     panelOpen: false,
+    all: false,
+    pending: null,
     resolved: new Map(),              // 标记 id → { range, el }（当前已渲染出来的高亮）
     elCache: new WeakMap(),           // 消息元素 → Map(标记 id → Range)
     badges: new Map(),                // 标记 id → 页面上的序号角标
@@ -67,23 +74,94 @@
   let scrollerCache = null;
 
   // ===== 存储（扩展环境用 chrome.storage.local；被当普通脚本加载时退回 localStorage） =====
-  async function loadData() {
-    let raw = null;
-    try {
-      raw = HAS_CHROME_STORAGE ? (await chrome.storage.local.get(DATA_KEY))[DATA_KEY] : localStorage.getItem(DATA_KEY);
-    } catch (e) { raw = null; }
+  let baseline;
+  function decode(raw) {
     const d = typeof raw === 'string' ? safeParse(raw) : raw;
-    S.data = { marks: (d && d.marks) || {}, order: (d && d.order) || {}, orderPos: (d && d.orderPos) || {}, orderTop: (d && d.orderTop) || {}, settings: (d && d.settings) || {} };
+    return { marks: d?.marks || {}, order: d?.order || {}, orderPos: d?.orderPos || {}, orderTop: d?.orderTop || {}, settings: d?.settings || {}, routes: d?.routes || {} };
   }
-  function scheduleSave() { S.rev++; clearTimeout(saveTimer); saveTimer = setTimeout(saveNow, 300); }
-  async function saveNow() {
-    saveTimer = 0;
+  // 应用完全退出后页面已不存在。实时落盘防止异常退出丢数据，只有明确选择“不保存”才回退本次更改。
+  function prepareSession() {
+    if (!exitPolicy) return;
+    const old = safeParse(localStorage.getItem(UNDO_KEY));
+    if (old?.id === exitPolicy.id) return;
+    if (old?.id && old.id === exitPolicy.discard && old.marks && old.routes) {
+      const data = decode(localStorage.getItem(DATA_KEY));
+      data.marks = old.marks;
+      data.routes = old.routes;
+      localStorage.setItem(DATA_KEY, JSON.stringify(data));
+    }
+    if (old) localStorage.removeItem(UNDO_KEY);
+  }
+  function saveBeforeEdit() {
+    if (!exitPolicy || exitPolicy.always) return true;
+    try {
+      if (safeParse(localStorage.getItem(UNDO_KEY))?.id !== exitPolicy.id) {
+        const { marks, routes } = decode(localStorage.getItem(DATA_KEY));
+        localStorage.setItem(UNDO_KEY, JSON.stringify({id: exitPolicy.id, marks, routes}));
+      }
+      return true;
+    } catch { toast('本地空间不足，未能保留退出前的恢复记录'); return false; }
+  }
+  function saveEdit() {
+    scheduleSave();
+    if (exitPolicy) saveNow();
+  }
+  async function loadData() {
     const rev = S.rev;
     try {
-      if (HAS_CHROME_STORAGE) await chrome.storage.local.set({ [DATA_KEY]: S.data });
-      else localStorage.setItem(DATA_KEY, JSON.stringify(S.data));
-    } catch (e) { console.warn('[对话标记] 保存失败', e); }
-    S.savedRev = rev;
+      const raw = HAS_CHROME_STORAGE ? (await chrome.storage.local.get(DATA_KEY))[DATA_KEY] : localStorage.getItem(DATA_KEY);
+      if (rev !== S.rev) return;
+      S.data = decode(raw);
+      baseline = structuredClone(S.data);
+    } catch { toast('本地标记读取失败，请刷新页面'); }
+  }
+  // 两个项目可以同时打开。只把本页相对上次读取有改动的记录写到最新数据上。
+  function mergeChanges(base, local, latest) {
+    const equal = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+    for (const field of ['order', 'orderPos', 'orderTop', 'settings', 'routes']) {
+      for (const key of new Set([...Object.keys(base[field]), ...Object.keys(local[field])])) {
+        if (equal(base[field][key], local[field][key])) continue;
+        if (Object.hasOwn(local[field], key)) latest[field][key] = local[field][key];
+        else delete latest[field][key];
+      }
+    }
+    for (const conv of new Set([...Object.keys(base.marks), ...Object.keys(local.marks)])) {
+      const before = new Map((base.marks[conv] || []).map(m => [m.id, m]));
+      const after = new Map((local.marks[conv] || []).map(m => [m.id, m]));
+      const merged = new Map((latest.marks[conv] || []).map(m => [m.id, m]));
+      for (const id of before.keys()) if (!after.has(id)) merged.delete(id);
+      for (const [id, m] of after) {
+        if (!before.has(id) || (merged.has(id) && !equal(before.get(id), m))) merged.set(id, m);
+      }
+      if (merged.size || Object.hasOwn(local.marks, conv)) latest.marks[conv] = [...merged.values()];
+      else delete latest.marks[conv];
+    }
+    return latest;
+  }
+  function scheduleSave() { S.rev++; clearTimeout(saveTimer); saveTimer = setTimeout(saveNow, 300); }
+  async function persist() {
+    if (!baseline) return false;
+    if (S.rev === S.savedRev) return true;
+    try {
+      const raw = HAS_CHROME_STORAGE ? (await chrome.storage.local.get(DATA_KEY))[DATA_KEY] : localStorage.getItem(DATA_KEY);
+      const rev = S.rev;
+      const local = structuredClone(S.data);
+      const merged = mergeChanges(baseline, local, decode(raw));
+      if (HAS_CHROME_STORAGE) await chrome.storage.local.set({ [DATA_KEY]: merged });
+      else localStorage.setItem(DATA_KEY, JSON.stringify(merged));
+      S.savedRev = rev;
+      baseline = structuredClone(merged);
+      S.data = rev === S.rev ? merged : mergeChanges(local, S.data, merged);
+      S.showHighlight = S.data.settings.highlight !== false;
+      refreshHighlights();
+    } catch (e) { console.warn('[对话标记] 保存失败', e); toast('保存失败，请检查本地存储空间'); return false; }
+    return true;
+  }
+  function saveNow() {
+    clearTimeout(saveTimer);
+    saveTimer = 0;
+    // 扩展的 get/set 是异步操作。通过同源锁串行执行，防止两个标签页同时覆盖写入。
+    return HAS_CHROME_STORAGE && navigator.locks ? navigator.locks.request('cbkmData-write', persist) : persist();
   }
   const marksOf = (conv) => S.data.marks[conv] || (S.data.marks[conv] = []);
   const orderOf = (conv) => S.data.order[conv] || (S.data.order[conv] = []);
@@ -95,19 +173,50 @@
     const mm = path.match(/\/(?:c|chat)\/([A-Za-z0-9_-]+)/);
     return mm ? mm[1] : 'new';
   }
-  // 桌面版里网址不变，对话由「看得见的第一条消息」决定：
-  // 每行消息带 data-content-search-unit-key="对话id:消息id"（用户消息和助手消息都有），取前半段当对话 id
+  const activeThread = () => firstVisible('[data-app-action-sidebar-thread-active="true"]');
+  const sidebarId = (row) => row?.dataset.sidebarArchiveThreadId || row?.dataset.appActionSidebarThreadId?.split(':').pop();
+  const paneIds = new WeakMap();
+  // 桌面版会回收视野外的轮次。回答携带的线程 ID 在整个对话中保持不变。
   function currentConvId() {
+    const pane = firstVisible('[data-thread-find-target="conversation"]');
     const row = firstVisible(DESK_ROW_SEL);
-    if (row) {
-      const conv = (row.getAttribute('data-content-search-unit-key') || '').split(':')[0];
-      if (conv) return conv;
-    }
+    if (!pane && !row && !desktop()) return convIdFromUrl(location.href);
+    const response = firstVisible('[data-response-update-thread]');
+    const thread = response?.dataset.responseUpdateThread || sidebarId(activeThread());
+    if (pane && thread) paneIds.set(pane, thread);
+    if (thread) return thread;
+    if (pane && paneIds.has(pane)) return paneIds.get(pane);
     return convIdFromUrl(location.href);
   }
 
+  // 旧版的同一对话可能散在很多轮次下。按侧栏记录或当前确实出现的消息合并，保留每条原始 ID。
+  function reuniteTurns() {
+    if (!desktop()) return;
+    const { marks, order, routes, orderTop, orderPos } = S.data;
+    const visible = new Set(getMessages().map(m => m.id));
+    for (const key of Object.keys(marks)) {
+      if (!marks[key].length) continue;
+      const route = routes[key];
+      const known = route?.archive || route?.thread?.split(':').pop();
+      const target = known || (S.conv !== 'new' && marks[key].some(m => visible.has(m.mid)) ? S.conv : null);
+      if (!target || key === target || target === 'new') continue;
+      const list = marksOf(target);
+      const ids = new Set(list.map(m => m.id));
+      for (const m of marks[key]) if (!ids.has(m.id)) list.push(m);
+      list.sort((a, b) => a.t - b.t);
+      if (order[key]?.length) mergeOrder(orderOf(target), order[key], orderPos[key], orderPos[target]);
+      if (orderTop[key]) orderTop[target] = true;
+      if (orderPos[target] == null && orderPos[key] != null) orderPos[target] = orderPos[key];
+      if (route && !routes[target]) routes[target] = route;
+      for (const table of [marks, order, orderTop, orderPos, routes]) delete table[key];
+      if (S.pending?.conv === key) S.pending.conv = target;
+      scheduleSave();
+    }
+  }
+
   // ===== 找消息 =====
-  const isVisible = (el) => !!(el && el.isConnected && el.getClientRects().length);
+  const isVisible = (el) => !!(el && el.isConnected && el.getClientRects().length &&
+    !el.closest('[data-app-shell-active-page="false"]') && (!el.checkVisibility || el.checkVisibility({ visibilityProperty: true })));
   function firstVisible(sel) {
     for (const el of document.querySelectorAll(sel)) if (isVisible(el)) return el;
     return null;
@@ -348,17 +457,28 @@
     ex.push(...out);
     return true;
   }
-  function roundOf(mid) {
-    const order = orderOf(S.conv);
+  function roundOf(mid, conv) {
+    const order = orderOf(conv);
     const i = order.findIndex((m) => m.id === mid);
     if (i < 0) return 0;
     let r = 0;
     for (let k = 0; k <= i; k++) if (order[k].role === 'assistant') r++;
     return r;
   }
-  function sortedMarks() {
-    const idx = new Map(orderOf(S.conv).map((m, i) => [m.id, i]));
-    return marksOf(S.conv).slice().sort((a, b) => {
+  // 旧版允许反复标记同一位置。只合并显示，保留原始记录，直到用户主动删除这组标记。
+  const markKey = (m) => JSON.stringify([m.mid, m.s, m.e, m.q]);
+  function uniqueMarks(conv) {
+    const seen = new Set();
+    return marksOf(conv).filter((m) => {
+      const key = markKey(m);
+      if (seen.has(key)) return false;
+      seen.add(key);
+      return true;
+    });
+  }
+  function sortedMarks(conv = S.conv) {
+    const idx = new Map(orderOf(conv).map((m, i) => [m.id, i]));
+    return uniqueMarks(conv).sort((a, b) => {
       const ia = idx.has(a.mid) ? idx.get(a.mid) : 1e9;
       const ib = idx.has(b.mid) ? idx.get(b.mid) : 1e9;
       return ia - ib || a.s - b.s || a.t - b.t;
@@ -409,7 +529,7 @@
     return { dir: 0, dist: 0 };
   }
   // 目标消息不在 DOM 里：先按记录的位置比例跳，再按顺序表分段搜寻
-  async function seekMessage(mk) {
+  async function seekMessage(mk, conv) {
     const sc = getScroller();
     if (!sc) return null;
     const maxScroll = () => sc.scrollHeight - sc.clientHeight;
@@ -421,7 +541,10 @@
     }
     let lastDir = 0;
     const hits = { up: 0, down: 0 };   // 顶、底各撞到几次
-    for (let i = 0; i < 200; i++) {
+    // 以实际内容高度估算最多往返两次的搜索步数，不用固定轮数截断很长的对话。
+    const steps = Math.ceil(4 * sc.scrollHeight / Math.max(sc.clientHeight, 1)) + 12;
+    for (let i = 0; i < steps; i++) {
+      if (currentConvId() !== conv) return null;
       observeOrder();                       // 把这一步新渲染出来的消息记入顺序表
       const { dir: d, dist } = directionOf(mk.mid);
       let dir = d;
@@ -455,14 +578,17 @@
   }
   async function locate(mk) {
     if (S.locating) return false;
+    const conv = S.conv;
     S.locating = true;
     ui.host.dataset.busy = '1';
     try {
       let m = findMessage(mk.mid);
-      if (!m) { toast('正在翻找这段原文…', true); m = await seekMessage(mk); }
+      if (!m) { toast('正在翻找这段原文…', true); m = await seekMessage(mk, conv); }
+      if (currentConvId() !== conv) return false;
       if (!m) { toast('没找到这段原文所在的对话，可能已被删除'); return false; }
       scrollByTo(m.el);
       await waitRender(400);
+      if (currentConvId() !== conv) return false;
       m = findMessage(mk.mid) || m;
       let range = resolveMarkOn(m.el, mk);
       for (let i = 0; i < 4 && !range; i++) { await sleep(150); range = resolveMarkOn(m.el, mk); }
@@ -483,6 +609,7 @@
           if (block && m2.el.contains(block)) fallback = wholeRange(block);
         }
       }
+      if (currentConvId() !== conv) return false;
       flash(range || fallback || wholeRange(m.el));
       toast(range ? '已定位到标记的原文' : '已跳到原文原来的位置（原文有改动，未能精确高亮）');
       ui.host.dataset.located = mk.id;
@@ -526,7 +653,7 @@
     const msgs = getMessages();
     if (S.showHighlight) {
       const idx = new Map(msgs.map((m) => [m.id, m]));
-      for (const mk of marksOf(S.conv)) {
+      for (const mk of uniqueMarks(S.conv)) {
         const m = idx.get(mk.mid);
         if (!m || isStreamed(m.el)) continue;
         const range = resolveMarkOn(m.el, mk);
@@ -550,11 +677,21 @@
     refreshHighlights();
   }
   function addMark(msg, range) {
+    checkConv();
+    if (!isVisible(msg.el) || !msg.el.contains(range.commonAncestorContainer)) return;
     const root = msg.el;
     const text = rootText(root);
-    const s = pointOffset(root, range.startContainer, range.startOffset);
-    const e = pointOffset(root, range.endContainer, range.endOffset);
+    const [s, e] = trimBounds(text, pointOffset(root, range.startContainer, range.startOffset),
+      pointOffset(root, range.endContainer, range.endOffset));
     if (!(e > s)) { toast('这段选不了，换个选法试试'); return null; }
+    const list = marksOf(S.conv);
+    for (const mark of list) {
+      if (mark.mid !== msg.id) continue;
+      const bounds = resolveOffsets(text, mark);
+      if (!bounds) continue;
+      const [start, end] = trimBounds(text, ...bounds);
+      if (start === s && end === e) { toast('这段已经标记过了'); return mark; }
+    }
     // 这条回答对应的提问（往前最近的一条用户消息），面板里用它帮人认出是哪一轮
     function askFor(m) {
       if (m.role === 'user') return null;
@@ -569,25 +706,143 @@
     const sc = getScroller();
     const frac = sc && sc.scrollHeight > sc.clientHeight ? sc.scrollTop / (sc.scrollHeight - sc.clientHeight) : 0;
     const mk = { id: uid(), mid: msg.id, role: msg.role, s, e, q: quote.slice(0, MAX_QUOTE), pre: text.slice(Math.max(0, s - 30), s), t: Date.now(), frac: Math.round(frac * 1000) / 1000, ask: askFor(msg) };
-    const list = marksOf(S.conv);
+    if (!saveBeforeEdit()) return;
     list.push(mk);
-    scheduleSave();
+    rememberRoute();
+    saveEdit();
     fullRefresh();
-    toast(`已标记（本对话共 ${list.length} 个）`);
+    toast(`已标记（本对话共 ${uniqueMarks(S.conv).length} 个）`);
     return mk;
   }
-  function removeMark(id) {
-    const conv = S.conv;
-    S.data.marks[conv] = marksOf(conv).filter((m) => m.id !== id);
-    scheduleSave();
+  function trimBounds(text, start, end) {
+    while (start < end && /\s/.test(text[start])) start++;
+    while (end > start && /\s/.test(text[end - 1])) end--;
+    return [start, end];
+  }
+  function removeMark(conv, mk) {
+    if (!saveBeforeEdit()) return;
+    S.data.marks[conv] = marksOf(conv).filter((m) => markKey(m) !== markKey(mk));
+    if (!marksOf(conv).length) delete S.data.routes[conv];
+    saveEdit();
     fullRefresh();
     toast('已删除这个标记');
   }
   function clearAll() {
-    S.data.marks[S.conv] = [];
-    scheduleSave();
+    if (!saveBeforeEdit()) return;
+    for (const conv of panelGroups()) {
+      S.data.marks[conv] = [];
+      delete S.data.routes[conv];
+    }
+    saveEdit();
     fullRefresh();
-    toast('已清空本对话的标记');
+    toast(S.all ? '已清空所有对话的标记' : '已清空本对话的标记');
+  }
+
+  // ===== 跨项目跳转 =====
+  const desktop = () => location.protocol === 'app:' || !!document.querySelector(THREAD + ', ' + DESK_ROW_SEL);
+  const threadMatches = (el, conv) => el.dataset.sidebarArchiveThreadId === conv ||
+    el.dataset.appActionSidebarThreadId.split(':').pop() === conv;
+  const projectOf = (el) => el?.closest('[data-sidebar-project-container-id]')?.querySelector(PROJECT);
+  function rememberRoute() {
+    const conv = S.conv;
+    if (conv === 'new' || !marksOf(conv).length) return;
+    const old = S.data.routes[conv];
+    let route;
+    if (desktop()) {
+      const rows = Array.from(document.querySelectorAll(THREAD));
+      const row = rows.find((el) => threadMatches(el, conv)) ||
+        rows.find((el) => el.dataset.appActionSidebarThreadActive === 'true' && isVisible(el));
+      if (!row) return;
+      const project = projectOf(row);
+      route = {
+        thread: row.dataset.appActionSidebarThreadId, archive: row.dataset.sidebarArchiveThreadId,
+        title: (row.dataset.appActionSidebarThreadTitle || row.dataset.threadTitle || row.ariaLabel || '').slice(0, 90),
+        project: project?.dataset.appActionSidebarProjectId,
+        label: project?.dataset.appActionSidebarProjectLabel?.slice(0, 80),
+      };
+    } else {
+      if (convIdFromUrl(location.href) !== conv) return;
+      const path = location.pathname;
+      const slug = path.match(/^\/g\/([^/]+)\//)?.[1];
+      const label = slug && Array.from(document.querySelectorAll('a[href]')).find((el) =>
+        el.pathname === '/g/' + slug + '/project')?.textContent?.trim();
+      route = { path, title: document.title.replace(/^ChatGPT\s*[-–—]\s*/, '').slice(0, 90),
+        label: label?.slice(0, 80) || slug?.replace(/^g-p-[a-f0-9]{16,}-?/, '') || (slug ? '项目' : '') };
+    }
+    if (JSON.stringify(route) !== JSON.stringify(old)) { S.data.routes[conv] = route; scheduleSave(); }
+  }
+  function groupName(conv) {
+    const route = S.data.routes[conv];
+    const title = route?.title && route.title !== 'ChatGPT' ? route.title :
+      S.data.order[conv]?.find((m) => m.role === 'user' && m.t)?.t || '对话 ' + conv.slice(-8);
+    return [conv === S.conv ? '当前' : '', route?.label, title].filter(Boolean).join(' · ');
+  }
+  function cancelJump() {
+    S.pending = null;
+    try { sessionStorage.removeItem(JUMP_KEY); } catch {}
+  }
+  function resumeJump() {
+    const req = S.pending;
+    if (!req) return;
+    if (Date.now() > req.until) {
+      cancelJump();
+      toast('未能打开目标对话，请确认项目和对话仍可访问');
+      return;
+    }
+    if (S.conv !== req.conv || S.locating || !getMessages().length ||
+        Date.now() < req.ready) return;
+    const mk = marksOf(req.conv).find((m) => m.id === req.id);
+    cancelJump();
+    if (mk) locate(mk);
+  }
+  async function openDesktop(req, route) {
+    const find = () => {
+      const rows = Array.from(document.querySelectorAll(THREAD));
+      return rows.find((el) => el.dataset.appActionSidebarThreadId === route?.thread) ||
+        rows.find((el) => threadMatches(el, req.conv) || (route?.archive && el.dataset.sidebarArchiveThreadId === route.archive));
+    };
+    const project = route?.project && Array.from(document.querySelectorAll(PROJECT))
+      .find((el) => el.dataset.appActionSidebarProjectId === route.project);
+    if (project?.dataset.appActionSidebarProjectCollapsed === 'true') {
+      project.click();
+      await waitRender();
+    }
+    // 某些版本将项目里的旧对话收在「显示全部」后面。
+    for (let i = 0; i < 12 && S.pending === req; i++) {
+      const row = find();
+      if (row) { row.click(); return; }
+      if (i === 3 && route?.project) {
+        const list = Array.from(document.querySelectorAll('[data-app-action-sidebar-project-list-id]'))
+          .find((el) => el.dataset.appActionSidebarProjectListId === route.project);
+        const more = Array.from(list?.querySelectorAll('button,[role="button"]') || []).find((el) =>
+          !el.closest(THREAD) && /^(显示全部|显示更多|查看更多|展开全部|show (all|more))$/i.test(el.textContent.trim()));
+        more?.click();
+      }
+      await sleep(150);
+    }
+    if (S.pending === req) toast('侧栏里没找到「' + groupName(req.conv) + '」，请在一分钟内手动打开，助手会接着定位。', true);
+  }
+  async function jumpToMark(conv, mk) {
+    cancelJump();
+    if (conv === S.conv) { await locate(mk); return; }
+    if (conv === 'new') { toast('这条标记还没有可用的对话链接'); return; }
+    if (S.rev !== S.savedRev && !(await saveNow())) return;
+    const route = S.data.routes[conv];
+    const req = { conv, id: mk.id, until: Date.now() + 60000, ready: Date.now() + 350 };
+    S.pending = req;
+    toast('正在打开目标对话…', true);
+    if (desktop()) { await openDesktop(req, route); return; }
+    // 只允许当前站点上的对话路径，不保存查询串。完整导航后由当前标签页接续定位。
+    const path = route?.path || '/c/' + encodeURIComponent(conv);
+    const url = new URL(path, location.origin);
+    if (url.origin !== location.origin || convIdFromUrl(url.href) !== conv ||
+        !/^\/(?:g\/[^/]+\/)?(?:c|chat)\/[\w-]+\/?$/.test(url.pathname)) {
+      cancelJump(); toast('对话地址不可用，请重新打开原对话'); return;
+    }
+    try {
+      sessionStorage.setItem(JUMP_KEY, JSON.stringify(req));
+      location.assign(url.pathname);
+    } catch { cancelJump(); toast('无法跳转，请检查浏览器是否允许本地存储'); }
   }
 
   // ===== 界面 =====
@@ -608,6 +863,11 @@ button{font:inherit;color:inherit;cursor:pointer;background:none;border:0;paddin
 .cbkm-tool{border:1px solid var(--line);background:transparent;color:var(--muted);font-size:12px;padding:3px 8px;border-radius:8px}
 .cbkm-tool:hover{background:var(--hover);color:var(--fg)}
 .cbkm-tool[data-warn="1"]{color:var(--danger);border-color:var(--danger)}
+.cbkm-tabs{display:flex;gap:4px;margin:9px 12px 3px;padding:3px;background:var(--hover);border-radius:10px}
+.cbkm-tabs button{flex:1;padding:5px;font-size:12px;color:var(--muted);border-radius:8px}
+.cbkm-tabs button[aria-pressed=true]{background:var(--bg);color:var(--fg);font-weight:600;box-shadow:0 1px 3px #0002}
+.cbkm-group{padding:9px 10px 4px;font-size:12px;font-weight:600;color:var(--fg);overflow-wrap:anywhere;border-top:1px solid var(--line)}
+.cbkm-group:first-child{border-top:0}
 .cbkm-list{flex:1 1 auto;min-height:0;overflow-y:auto;padding:6px}
 .cbkm-item{display:flex;align-items:flex-start;gap:10px;padding:8px 10px;border-radius:10px;cursor:pointer}
 .cbkm-item:hover{background:var(--hover)}
@@ -646,6 +906,7 @@ button{font:inherit;color:inherit;cursor:pointer;background:none;border:0;paddin
     } catch (e) { console.warn('[对话标记] 高亮样式没能挂上', e); }
     const host = h('div');
     host.id = HOST_ID;
+    host.dataset.version = '2.0.0';
     const shadow = host.attachShadow({ mode: 'open' });
     try {
       const sheet = new CSSStyleSheet();
@@ -681,7 +942,15 @@ button{font:inherit;color:inherit;cursor:pointer;background:none;border:0;paddin
     head.appendChild(tools);
     ui.list = h('div', 'cbkm-list');
     ui.list.addEventListener('click', onListClick);
-    ui.panel.append(head, ui.list, h('div', 'cbkm-foot', '选中回答里的文字 → 点「标记这段」；或悬停在段落上，点左侧 🔖'));
+    const tabs = h('div', 'cbkm-tabs');
+    ui.current = h('button', 'cbkm-current', '当前对话');
+    ui.all = h('button', 'cbkm-all', '全部对话');
+    for (const btn of [ui.current, ui.all]) {
+      btn.addEventListener('click', () => { S.all = btn === ui.all; renderPanel(); ui.list.scrollTop = 0; });
+      tabs.appendChild(btn);
+    }
+    ui.foot = h('div', 'cbkm-foot');
+    ui.panel.append(head, tabs, ui.list, ui.foot);
     shadow.appendChild(ui.panel);
     ui.hlBtn.addEventListener('click', () => {
       S.showHighlight = !S.showHighlight;
@@ -732,45 +1001,62 @@ button{font:inherit;color:inherit;cursor:pointer;background:none;border:0;paddin
     return s.length > 90 ? s.slice(0, 90) + '…' : s;
   }
   // 条目上的一行小字：是哪一轮、对应哪条提问、什么时候标的
-  function askOf(mk) {
+  function askOf(mk, conv) {
     if (mk.ask) return mk.ask;
-    const order = orderOf(S.conv);
+    const order = orderOf(conv);
     const i = order.findIndex((m) => m.id === mk.mid);
     for (let k = i - 1; k >= 0; k--) if (order[k].role === 'user' && order[k].t) return order[k].t;
     return null;
   }
-  function metaOf(mk) {
+  function metaOf(mk, conv) {
     const d = new Date(mk.t);
     const pad = (n) => String(n).padStart(2, '0');
     const time = `${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`;
     if (mk.role === 'user') return `我的提问 · ${time}`;
-    const round = S.data.orderTop[S.conv] ? roundOf(mk.mid) : 0;
-    const ask = askOf(mk);
+    const round = S.data.orderTop[conv] ? roundOf(mk.mid, conv) : 0;
+    const ask = askOf(mk, conv);
     return (round ? `第 ${round} 轮回答` : '回答') + (ask ? ` · 问「${ask}」` : '') + ` · ${time}`;
+  }
+  function panelGroups() {
+    if (!S.all) return [S.conv];
+    return Object.keys(S.data.marks).filter((c) => marksOf(c).length)
+      .sort((a, b) => (b === S.conv) - (a === S.conv) || marksOf(b).at(-1).t - marksOf(a).at(-1).t);
   }
   function renderPanel(sig, present) {
     if (!sig) sig = panelSig();
     S.panelSig = sig;
     present = present || new Set(getMessages().map((m) => m.id));
-    const marks = sortedMarks();
-    ui.pcount.textContent = String(marks.length);
+    const groups = panelGroups().map((conv) => ({conv, marks: sortedMarks(conv)}));
+    const total = groups.reduce((n, g) => n + g.marks.length, 0);
+    ui.pcount.textContent = String(total);
+    ui.current.setAttribute('aria-pressed', String(!S.all));
+    ui.all.setAttribute('aria-pressed', String(S.all));
+    ui.clearBtn.title = S.all ? '清空所有对话的标记' : '清空本对话的标记';
+    ui.foot.textContent = S.all ? '按对话分组，点击标记可跨项目跳回原文。' : '选中文字后点「标记这段」，或悬停在段落上点左侧 🔖。';
     ui.hlBtn.textContent = '高亮：' + (S.showHighlight ? '开' : '关');
     ui.list.textContent = '';
-    ui.clearBtn.textContent = '清空';
+    ui.clearBtn.textContent = S.all ? '全部清空' : '清空';
     delete ui.clearBtn.dataset.warn;
-    if (!marks.length) {
+    if (!total) {
       ui.list.appendChild(h('div', 'cbkm-empty', '还没有标记。\n选中回答里看不懂的那段文字，松开鼠标后点「🔖 标记这段」。'));
       return;
     }
+    for (const { conv, marks } of groups) {
+      if (S.all) ui.list.appendChild(h('div', 'cbkm-group', groupName(conv)));
+      appendItems(conv, marks, present);
+    }
+  }
+  function appendItems(conv, marks, present) {
     for (let i = 0; i < marks.length; i++) {
       const mk = marks[i];
       const item = h('div', 'cbkm-item');
       item.dataset.id = mk.id;
+      item.dataset.conv = conv;
       item.appendChild(h('span', 'cbkm-num', String(i + 1)));
       const body = h('div', 'cbkm-body');
       // 消息在页面里、却对不上原文 → 标「原文有改动」；消息没渲染出来（长对话）不算
-      const orphan = present.has(mk.mid) && !S.resolved.has(mk.id) && S.showHighlight;
-      body.appendChild(h('div', 'cbkm-meta', metaOf(mk) + (orphan ? ' · 原文有改动' : '')));
+      const orphan = conv === S.conv && present.has(mk.mid) && !S.resolved.has(mk.id) && S.showHighlight;
+      body.appendChild(h('div', 'cbkm-meta', metaOf(mk, conv) + (orphan ? ' · 原文有改动' : '')));
       body.appendChild(h('div', 'cbkm-snip', snippet(mk.q)));
       item.appendChild(body);
       const del = h('button', 'cbkm-del', '✕');
@@ -781,28 +1067,36 @@ button{font:inherit;color:inherit;cursor:pointer;background:none;border:0;paddin
     }
   }
   function updateLauncher() {
-    ui.count.textContent = String(marksOf(S.conv).length);
+    ui.count.textContent = String(uniqueMarks(S.conv).length);
     ui.count.style.display = marksOf(S.conv).length ? '' : 'none';
   }
   function panelSig(present) {
     present = present || new Set(getMessages().map((m) => m.id));
-    return sortedMarks().map((mk) => mk.id + (S.resolved.has(mk.id) ? 'r' : present.has(mk.mid) ? 'x' : '-') + metaOf(mk)).join('|') + (S.showHighlight ? '|h' : '|n');
+    return JSON.stringify([S.conv, S.all, S.showHighlight, panelGroups().map((conv) =>
+      [conv, groupName(conv), marksOf(conv).map((mk) => [mk.id, conv === S.conv &&
+        (S.resolved.has(mk.id) ? 'r' : present.has(mk.mid) ? 'x' : '-'), metaOf(mk, conv)])])]);
   }
   function onListClick(e) {
     const item = e.target.closest('.cbkm-item');
     if (!item) return;
-    const mk = marksOf(S.conv).find((m) => m.id === item.dataset.id);
+    const conv = item.dataset.conv;
+    const mk = marksOf(conv).find((m) => m.id === item.dataset.id);
     if (!mk) return;
-    if (e.target.closest('[data-act="del"]')) { removeMark(mk.id); return; }
+    if (e.target.closest('[data-act="del"]')) { removeMark(conv, mk); return; }
     setPanel(false);   // 跳转后收起面板，免得挡住要看的原文
-    locate(mk);
+    S.all = false;
+    jumpToMark(conv, mk);
   }
   function onClearClick() {
-    if (!marksOf(S.conv).length) { toast('本对话还没有标记'); return; }
+    if (!panelGroups().some(c => marksOf(c).length)) { toast(S.all ? '还没有标记' : '本对话还没有标记'); return; }
     if (ui.clearBtn.dataset.warn === '1') { clearAll(); return; }
     ui.clearBtn.dataset.warn = '1';
-    ui.clearBtn.textContent = '确认清空？';
-    setTimeout(() => { if (ui.clearBtn) { ui.clearBtn.textContent = '清空'; delete ui.clearBtn.dataset.warn; } }, 3000);
+    ui.clearBtn.textContent = S.all ? '确认清空全部？' : '确认清空？';
+    clearTimeout(ui.clearTimer);
+    ui.clearTimer = setTimeout(() => {
+      ui.clearBtn.textContent = S.all ? '全部清空' : '清空';
+      delete ui.clearBtn.dataset.warn;
+    }, 4000);
   }
   function toast(msg, sticky) {
     ui.toast.textContent = msg;
@@ -912,7 +1206,9 @@ button{font:inherit;color:inherit;cursor:pointer;background:none;border:0;paddin
     refreshHighlights();
   }
   function onScroll(e) {
-    if (e.target !== document && e.target.closest && e.target.closest('#' + HOST_ID)) return;
+    if (e.composedPath().includes(ui.host)) return;
+    if (S.panelOpen && (e.target === document || e.target === getScroller() ||
+        e.target.matches?.('[data-app-action-timeline-scroll], [data-mcp-app-scroll-host]'))) setPanel(false);
     if (scrollT) return;
     scrollT = setTimeout(() => {
       scrollT = 0;
@@ -926,18 +1222,26 @@ button{font:inherit;color:inherit;cursor:pointer;background:none;border:0;paddin
     }
   }
   let rafPending = false;
-  // 当前是哪个对话变了（网页版看网址，桌面版看页面上看得见的消息）→ 切换各自的标记
+  // 桌面版切换对话时，刷新稳定线程 ID 和旧版标记归属。
   function checkConv() {
     const id = currentConvId();
     if (id !== S.conv) onConvChange(id);
+    else if (id !== 'new' && desktop() && Object.keys(S.data.marks).some(k =>
+      k !== id && S.data.marks[k]?.length && !S.data.routes[k]?.thread)) reuniteTurns();
+    resumeJump();
   }
   function onConvChange(id) {
+    hideHover(); hideSelPop();
+    delete ui.host.dataset.located;
+    if (HL) { HL.delete(HL_FLASH); HL.delete(HL_FLASH_SOFT); }
+    if (!S.pending) ui.toast.style.display = 'none';
     S.conv = id;
     ui.host.dataset.conv = id;
     scrollerCache = null;
+    reuniteTurns();
     // 新对话刚拿到链接时，把临时存的标记搬过去
     const fresh = S.data.marks.new;
-    if (id !== 'new' && fresh && fresh.length) {
+    if (!desktop() && id !== 'new' && fresh?.length && fresh.some((m) => findMessage(m.mid))) {
       marksOf(id).push(...fresh);
       mergeOrder(orderOf(id), orderOf('new'), 0, undefined);
       if (S.data.orderTop.new) S.data.orderTop[id] = true;
@@ -947,7 +1251,14 @@ button{font:inherit;color:inherit;cursor:pointer;background:none;border:0;paddin
       delete S.data.orderTop.new;
       scheduleSave();
     }
+    backfillRoute(id);
     fullRefresh();
+  }
+  function backfillRoute(id) {
+    if (id === 'new' || S.data.routes[id] || !marksOf(id).length) return;
+    setTimeout(() => {
+      if (currentConvId() === id && S.conv === id && !S.data.routes[id]) rememberRoute();
+    }, 800);
   }
 
   // ===== 启动 =====
@@ -956,12 +1267,22 @@ button{font:inherit;color:inherit;cursor:pointer;background:none;border:0;paddin
     if (document.getElementById(HOST_ID)) return console.info('[对话标记] 页面上已有一个实例，不再重复启动');
     // 桌面版助手会把脚本登记成「新文档一创建就执行」，那时 <body> 可能还没有，先等它出现
     if (!document.body) await new Promise((resolve) => document.addEventListener('DOMContentLoaded', resolve, { once: true }));
+    if (document.getElementById(HOST_ID)) return;
     buildUi();
+    try { prepareSession(); } catch { toast('无法恢复本地标记，请检查存储空间后重试', true); return; }
     await loadData();
+    if (!baseline) return;
     S.loaded = true;
     S.showHighlight = S.data.settings.highlight !== false;
     S.conv = currentConvId();
+    reuniteTurns();
     ui.host.dataset.conv = S.conv;
+    try {
+      const req = safeParse(sessionStorage.getItem(JUMP_KEY));
+      if (req?.until > Date.now() && req.conv === S.conv && typeof req.id === 'string') S.pending = req;
+      else cancelJump();
+    } catch {}
+    backfillRoute(S.conv);
     setPanel(false);
     applyTheme();
     fullRefresh();
@@ -972,7 +1293,13 @@ button{font:inherit;color:inherit;cursor:pointer;background:none;border:0;paddin
         if (area !== 'local' || !changes[DATA_KEY] || saveTimer || S.rev !== S.savedRev) return;
         loadData().then(() => { S.showHighlight = S.data.settings.highlight !== false; fullRefresh(); });
       });
+    } else {
+      window.addEventListener('storage', (e) => {
+        if (e.key !== DATA_KEY || S.rev !== S.savedRev) return;
+        loadData().then(() => { S.showHighlight = S.data.settings.highlight !== false; fullRefresh(); });
+      });
     }
+    window.addEventListener('pagehide', () => { if (saveTimer) saveNow(); });
     document.addEventListener('mousedown', (e) => { if (!ui.host.contains(e.target)) hideSelPop(); });
     document.addEventListener('mouseup', (e) => { if (!ui.host.contains(e.target)) setTimeout(updateSelPop, 0); });
     document.addEventListener('keyup', (e) => { if (e.key === 'Escape') { hideSelPop(); setPanel(false); return; } if (!ui.host.contains(e.target)) setTimeout(updateSelPop, 0); });
@@ -982,6 +1309,10 @@ button{font:inherit;color:inherit;cursor:pointer;background:none;border:0;paddin
       else setTimeout(updateSelPop, 0);
     });
     document.addEventListener('mouseover', onMouseOver);
+    document.addEventListener('wheel', (e) => {
+      if (!S.panelOpen || !e.deltaY || e.ctrlKey || e.composedPath().includes(ui.host)) return;
+      if (e.composedPath().includes(getScroller()) || e.target.closest?.('[data-thread-find-target], main')) setPanel(false);
+    }, {capture:true, passive:true});
     window.addEventListener('scroll', onScroll, true);
     window.addEventListener('resize', () => { repositionHover(); hideSelPop(); repositionBadges(); });
     new MutationObserver(() => {

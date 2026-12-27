@@ -4,7 +4,10 @@ import { fileURLToPath } from 'node:url';
 import { setTimeout as sleep } from 'node:timers/promises';
 
 export const SCRIPT_PATH = fileURLToPath(new URL('../插件/content.js', import.meta.url));
-export const loadScript = () => readFileSync(SCRIPT_PATH, 'utf8');
+export const loadScript = (policy = null) => {
+  const source = readFileSync(SCRIPT_PATH, 'utf8');
+  return policy ? `((cbkmExitPolicy) => {\n${source}\n})(${JSON.stringify(policy)});` : source;
+};
 
 // 哪些页面需要注入：桌面版的壳页面（app://-/index.html），以及壳里装载 chatgpt.com 的 webview
 export const DEFAULT_MATCH = (url) => /^app:\/\/-\/(index\.html)?([?#]|$)/.test(url) || /^https?:\/\/(chatgpt\.com|chat\.openai\.com)\//i.test(url);

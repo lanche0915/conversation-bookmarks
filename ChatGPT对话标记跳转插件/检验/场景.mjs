@@ -48,6 +48,7 @@ export async function selectAndMark(page, token, len) {
   await page.wait('__t.root().querySelector(".cbkm-selpop").style.display !== "none"', 2000, '选中后弹出「标记这段」');
   await page.ev('__t.root().querySelector(".cbkm-selpop").click()');
   await page.wait('__t.root().querySelector(".cbkm-selpop").style.display === "none"', 2000, '点完后弹窗消失');
+  await openPanel(page);
   return quote;
 }
 export async function hoverAndMark(page, token) {
@@ -61,6 +62,7 @@ export async function hoverAndMark(page, token) {
   await page.wait('__t.root().querySelector(".cbkm-hover").style.display !== "none"', 2000, '悬停时出现左侧 🔖');
   const hv = await page.ev('__t.rect(__t.root().querySelector(".cbkm-hover"))');
   await page.ev('__t.root().querySelector(".cbkm-hover").click()');
+  await openPanel(page);
 }
 // 点面板里的某一条 → 等定位完成；面板会自动收起，之后再打开方便后续核对
 export async function jumpTo(page, id, timeout = 20000) {
@@ -102,6 +104,8 @@ export const scenarioBasic = (ctx) => run(ctx, '基础场景（新结构、12 �
   check('1.4 原文被高亮，左侧出现 1 号角标', (await page.ev('__t.markCount()')) === 1 && (await page.ev('__t.badges()'))[0] === '🔖1', await page.ev('[__t.markCount(), __t.badges()]'));
   check('1.4a 高亮样式确实生效（算出来的背景色是标记黄）', (await page.ev('__t.hlStyle("〔A1P2〕")')) === HL_COLOR, await page.ev('__t.hlStyle("〔A1P2〕")'));
   await page.ev('__t.scroller().scrollTop = 0');
+  await sleep(240);
+  await openPanel(page);
   await page.wait('__t.items()[0].text.includes("第 2 轮回答")', 3000, '翻到顶部后显示轮次');
   check('1.4b 翻到过对话顶部后，条目能准确显示「第 2 轮回答」', true, (await page.ev('__t.items()[0].text')).slice(0, 40));
 
@@ -109,8 +113,15 @@ export const scenarioBasic = (ctx) => run(ctx, '基础场景（新结构、12 �
   await page.wait('__t.items().length === 2', 2000, '面板出现第 2 条');
   const items = await page.ev('__t.items()');
   check('1.5 悬停段落 → 点左侧 🔖 → 整段标记（第 4 轮），按对话顺序排在后面', items[1].text.includes('〔A3P3〕') && items[1].text.includes('第 4 轮回答') && items[0].id === item1.id, items.map((i) => i.text.slice(0, 16)));
+  await page.mouse('mouseMoved', 5, 5);
+  await hoverAndMark(page, '〔A3P3〕');
+  check('1.5a 重复标记整段不加深高亮、不新增条目', await page.ev('__t.items().length === 2 && __t.markCount() === 2 && __t.root().querySelector(".cbkm-toast").textContent.includes("已经标记")'));
+  await selectAndMark(page, '〔A1P2〕', 24);
+  check('1.5b 相同选区也会去重', await page.ev('__t.items().length === 2 && __t.markCount() === 2'));
   await page.ev('__t.show("〔A3P3〕")');
   await sleep(200);
+  check('1.5c 正文滚动收起面板并保留圆形入口', await page.ev(`__t.host().dataset.panel==="closed" && !!__t.root().querySelector(".cbkm-launcher").getClientRects().length`));
+  await openPanel(page);
   await page.shot('01 面板与高亮.png');
 
   await toBottom(page);
@@ -135,6 +146,9 @@ export const scenarioBasic = (ctx) => run(ctx, '基础场景（新结构、12 �
 
   // 原文被改动
   await page.ev('(function(){ var n = __t.node("〔A1P2〕"); n.parentElement.textContent = "〔A1P2〕这段话后来被整个改掉了，和原来完全不一样。"; })()');
+  // 段落变短时 Chrome 可能调整滚动位置并触发面板收起。
+  await sleep(300);
+  await openPanel(page);
   const labelled = await page.wait('__t.items()[0].text.includes("原文有改动")', 3000, '条目标注原文有改动').then(() => true, () => false);
   check('3.1 回答原文被改动后，面板条目自动标注「原文有改动」', labelled, (await page.ev('__t.items()[0].text')).slice(0, 40));
   await toBottom(page);
@@ -142,6 +156,7 @@ export const scenarioBasic = (ctx) => run(ctx, '基础场景（新结构、12 �
   check('3.2 对不上原文时，仍能跳到那条回答', await page.ev('__t.inViewport("〔A1P2〕")') && (await page.ev('__t.flash()')));
   await page.ev('__mock.rebuild()');
   await sleep(800);
+  await openPanel(page);
   check('3.3 原文恢复后，标注自动消失', !(await page.ev('__t.items()[0].text')).includes('原文有改动'));
 
   // 切换对话（页面不刷新，只改网址）
@@ -182,6 +197,51 @@ export const scenarioBasic = (ctx) => run(ctx, '基础场景（新结构、12 �
   await page.wait('__t.items().length === 0', 2000, '清空');
   const d3 = await waitStorage(ctx, (d) => (d.marks?.['conv-basic'] || []).length === 0);
   check('6.3 确认后清空，存储同步', !!d3);
+});
+
+export const scenarioProjects = (ctx) => run(ctx, '网页跨项目', async (page) => {
+  const {check} = ctx;
+  await openConv(ctx, page, 'g/g-p-one/c/cross-one');
+  await selectAndMark(page, '〔A1P2〕', 24);
+  const first = await page.ev('__t.items()[0].id');
+  await waitStorage(ctx, (d) => d.marks?.['cross-one']?.length === 1);
+  await openConv(ctx, page, 'g/g-p-two/c/cross-two');
+  await selectAndMark(page, '〔A1P2〕', 24);
+  const second = await page.ev('__t.items()[0].id');
+  await page.ev('__t.root().querySelector(".cbkm-all").click()');
+  check('P1 两个项目中相同消息编号和选区都保留，全部对话有清空按钮', first !== second &&
+    await page.ev(`__t.items().some(i => i.id === "${first}") && __t.items().some(i => i.id === "${second}") && !__t.tool("全部清空").hidden`));
+  await page.ev(`__t.root().querySelector('[data-id="${first}"]').click()`);
+  await page.wait(`location.pathname === "/g/g-p-one/c/cross-one" && document.getElementById("cbkm-root")?.dataset.located === "${first}"`, 12000, '跨项目定位');
+  await page.ev(HELPERS);
+  check('P2 完整导航保留项目路径，自动定位并高亮选区', await page.ev('__t.inViewport("〔A1P2〕") && __t.flash()'));
+  await openPanel(page);
+  await page.ev('__t.root().querySelector(".cbkm-all").click()');
+  await page.ev(`__t.root().querySelector('[data-id="${second}"] .cbkm-del').click()`);
+  check('P3 从全部对话删除另一项目的一条，当前标记仍在', !!await waitStorage(ctx, d => d.marks?.['cross-two']?.length === 0 && d.marks?.['cross-one']?.length === 1));
+  const d = await ctx.readStorage();
+  const marks = d.marks['cross-one'];
+  marks.push({...marks[0], id:'old-copy'});
+  await ctx.writeStorage(d);
+  await page.reload();
+  await page.wait(READY);
+  await page.ev(HELPERS);
+  await openPanel(page);
+  check('P4 历史重复数据保留原记录，仅绘制一次', await page.ev('__t.items().length === 1 && __t.markCount() === 1') && (await ctx.readStorage()).marks['cross-one'].length === 2);
+  const other = await ctx.newPage();
+  try {
+    await openConv(ctx, other, 'g/g-p-two/c/cross-two');
+    await Promise.all([selectAndMark(page, '〔A3P3〕', 25), selectAndMark(other, '〔A3P3〕', 25)]);
+    const both = await waitStorage(ctx, d => d.marks?.['cross-one']?.length === 3 && d.marks?.['cross-two']?.length === 1);
+    check('P5 两个标签页同时标记不同项目，两个改动都保存', !!both);
+    await page.ev('__t.root().querySelector(".cbkm-all").click()');
+    await page.wait(`__t.root().querySelector('.cbkm-item[data-conv="cross-two"]')`, 3000, '另一标签页标记');
+    check('P6 无需刷新就能在全部对话看到另一项目的新标记', true);
+    await page.ev('__t.tool("全部清空").click()');
+    check('P7 清空全部前需要确认', await page.ev('!!__t.tool("确认清空全部？") && __t.items().length >= 3'));
+    await page.ev('__t.tool("确认清空全部？").click()');
+    check('P8 确认后跨项目清空，存储和面板都为空', !!await waitStorage(ctx, d=>Object.values(d.marks).every(a=>!a.length)) && await page.ev('__t.items().length===0'));
+  } finally { await other.close(); }
 });
 
 export const scenarioVirtual = (ctx) => run(ctx, '长对话场景（虚拟滚动、40 轮）', async (page) => {

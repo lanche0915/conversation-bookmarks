@@ -11,7 +11,9 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { promisify } from 'node:util';
 import { Cdp } from '../桌面版/cdp.mjs';
-import { watchAndInject } from '../桌面版/注入器.mjs';
+import { scenarioProjects } from './场景.mjs';
+import { watchAndInject, loadScript } from '../桌面版/注入器.mjs';
+import { startSession, finishSession } from '../桌面版/ChatGPT标记助手.mjs';
 import { HERE, ROOT, sleep, createChecker, freePort, startServer, newPage, logPageEvents, connectBrowser } from './检验基础.mjs';
 import { HELPERS, READY, openPanel, selectAndMark, hoverAndMark, jumpTo, toBottom, scenarioBasic, scenarioVirtual, scenarioLegacy, scenarioPlain } from './场景.mjs';
 
@@ -60,6 +62,8 @@ async function clickThread(page, id) {   // 像用户那样点侧边栏里的对
   const r = await page.ev(`__t.rect(document.getElementById('side-${id}'))`);
   await page.click(r.x, r.y);
   await page.wait(`__t.host().dataset.conv === "${id}"`, 4000, `切到对话 ${id}`);
+  await sleep(180);
+  await openPanel(page);
 }
 async function clickHome(page) {        // 点「返回 ChatGPT」
   const r = await page.ev('__t.rect(document.getElementById("back"))');
@@ -94,6 +98,8 @@ async function scenarioDesktop(ctx) {
     check('D4 桌面版结构下选中文字 → 点「标记这段」→ 条目带所选原文和对应的提问', item1.text.includes(quote.slice(0, 12)) && item1.text.includes('第 3 个问题'), item1.text);
     check('D4a 原文高亮样式生效', (await page.ev('__t.hlStyle("〔B2P2〕")')) === HL_COLOR, await page.ev('__t.hlStyle("〔B2P2〕")'));
     await page.ev('__t.scroller().scrollTop = 0');
+    await sleep(240);
+    await openPanel(page);
     await page.wait('__t.items()[0].text.includes("第 3 轮回答")', 3000, '翻到顶部后显示轮次');
     check('D4b 翻到过顶部后，条目显示「第 3 轮回答」', true, (await page.ev('__t.items()[0].text')).slice(0, 44));
 
@@ -105,6 +111,7 @@ async function scenarioDesktop(ctx) {
     check('D5 悬停段落可标记整段；悬停自己的提问可标记整条提问（标成「我的提问」）', items[1].text.includes('〔B4P3〕') && items[2].text.includes('我的提问') && items[2].text.includes('〔UB5〕'), items.map((i) => i.text.slice(0, 22)));
     await page.ev('__t.show("〔B4P3〕")');
     await sleep(200);
+    await openPanel(page);
     await page.shot('D1 桌面版面板与高亮.png');
 
     await clickThread(page, 'A');
@@ -163,9 +170,125 @@ async function scenarioDesktop(ctx) {
 
     await clickHome(page);
     check('D12 点「返回 ChatGPT」回到首页：面板清空，记作新对话', (await page.ev('__t.items().length')) === 0 && (await page.ev('__t.host().dataset.conv')) === 'new');
+    await page.ev(`document.getElementById('project-B').click()`);
+    await page.ev('__t.root().querySelector(".cbkm-all").click()');
+    check('D13 全部对话按项目和对话分组', await page.ev(`['项目 A','项目 B'].every(label=>__t.root().querySelector('.cbkm-list').textContent.includes(label))`));
+    await jumpTo(page, item1.id);
+    check('D14 从首页展开折叠项目，按独立的侧栏 ID 打开对话 B', await page.ev(`__mock.visibleThreadId()==='B' && __t.inViewport('〔B2P2〕') && __t.flash() && !document.getElementById('side-B').hidden`));
+    await page.ev('__t.root().querySelector(".cbkm-all").click()');
+    await jumpTo(page, d.marks.A[0].id, 30000);
+    check('D15 从项目 B 跳回项目 A 的长对话并找回原文', await page.ev(`__mock.visibleThreadId()==='A' && __t.inViewport('〔A2P2〕') && __t.flash()`));
   } catch (e) {
     check('桌面版结构场景', false, (e.stack || e.message).split('\n').slice(0, 4).join(' | '));
   } finally { await page.close(); }
+}
+
+async function scenarioMany(ctx) {
+  const page = await ctx.newPage();
+  try {
+    await page.goto(server.base + '/desk?threads=L:120,Q:4&virtual=L');
+    await page.wait(READY);
+    await page.ev(HELPERS_D);
+    await clickThread(page, 'L');
+    const result = await page.ev(`(async () => {
+      const sc = __t.scroller(), root = __t.root();
+      const frame = () => new Promise(r => requestAnimationFrame(r));
+      const ids = new Set();
+      for(let i=0;i<120;i++){
+        sc.scrollTop=i*__mock.EST;
+        await frame(); await frame();
+        const p = __t.node('〔L'+i+'P1〕').parentElement;
+        ids.add(p.closest('[data-history-message-id]').dataset.contentSearchUnitKey.split(':')[0]);
+        p.dispatchEvent(new MouseEvent('mouseover',{bubbles:true}));
+        root.querySelector('.cbkm-hover').click();
+        if(+root.querySelector('.cbkm-launcher .cbkm-count').textContent !== i+1) return {failed:i};
+      }
+      return {turns:ids.size, earlierGone:!__t.node('〔L0P1〕')};
+    })()`);
+    check('L1 同一长对话的 120 个不同轮次逐段标记，每次计数都连续', result.turns===120 && result.earlierGone, result);
+    await openPanel(page);
+    const items = await page.ev('__t.items()');
+    check('L2 底部仍列出开头、中间和末尾的所有标记', items.length===120 && items[0].text.includes('〔L0P1〕') && items[119].text.includes('〔L119P1〕'));
+    await page.ev(`__t.root().querySelector('.cbkm-list').scrollTop=1200`);
+    await sleep(250);
+    check('L3 只滚动面板列表时面板保持展开', await page.ev(`__t.host().dataset.panel==='open' && __t.root().querySelector('.cbkm-list').scrollTop>0`));
+    const saved = await waitStorage(d=>d.marks?.L?.length===120);
+    check('L4 120 条全部写入同一对话', saved.marks?.L?.length===120);
+    await clickThread(page,'Q');
+    check('L5 不会把 120 条带到其他对话', await page.ev('__t.items().length===0'));
+    await page.reload();
+    await page.wait(READY);
+    await page.ev(HELPERS_D);
+    await clickThread(page,'L');
+    check('L6 重载并重新打开对话后仍有全部标记',await page.ev('__t.items().length===120'));
+    for(const i of [0,59,119]){
+      await jumpTo(page,items[i].id);
+      check('L7 第 '+(i+1)+' 条定位回原段落', await page.ev(`__t.inViewport("〔L${i}P1〕") && __t.flash()`));
+    }
+    const data = await readStorage();
+    for (const i of [1,35,80]) {
+      const key='L-turn-'+i;
+      data.marks[key]=data.marks.L.filter(m=>m.id===items[i].id);
+      data.marks.L=data.marks.L.filter(m=>m.id!==items[i].id);
+      data.routes[key]=data.routes.L;
+    }
+    await writeStorage(data);
+    await resync(page);
+    await page.ev(HELPERS_D);
+    await clickThread(page,'L');
+    const migrated=await waitStorage(d=>d.marks?.L?.length===120);
+    check('L8 自动归并旧版按轮次分散的标记，原记录 ID 全部保留', items.every(i=>migrated.marks.L.some(m=>m.id===i.id)) && await page.ev('__t.items().length===120'));
+  } catch(e) { check('120 轮长对话测试',false,e.message); }
+  finally { await page.close(); }
+}
+
+async function scenarioExit(ctx) {
+  const site = await startServer(()=>path.join(HERE,'模拟桌面版.html'));
+  const file = path.join(profile, 'test-save-policy.json');
+  let page;
+  async function enter(session) {
+    page=await ctx.newPage();
+    await page.goto(site.base+'/desk?threads=X:8,Y:6');
+    await page.ev(loadScript(session));
+    await page.wait(READY);
+    await page.ev(HELPERS_D);
+    await clickThread(page,'X');
+  }
+  try {
+    const absent = await runHelper(['--launch','--pid','2147483646','--no-prompt','--mutex-port','0']);
+    check('E1 ChatGPT 未启动时只提示并退出',absent.code===2 && absent.out.includes('请先启动 ChatGPT'),absent);
+    let session=startSession(file);
+    await enter(session);
+    await selectAndMark(page,'〔X1P1〕',25);
+    await clickThread(page,'Y');
+    await selectAndMark(page,'〔Y1P2〕',20);
+    await page.close(); page=null;
+    await finishSession(session,file,async()=>'once');
+    session=startSession(file);
+    await enter(session);
+    await page.ev('__t.root().querySelector(".cbkm-all").click()');
+    check('E2 只保存这一次会保留所有对话，下次仍询问', !session.always && await page.ev('__t.items().length===2'));
+    await page.ev('__t.tool("全部清空").click(); __t.tool("确认清空全部？").click()');
+    await page.ev('__t.root().querySelector(".cbkm-current").click()');
+    await selectAndMark(page,'〔X2P2〕',20);
+    await page.close(); page=null;
+    await finishSession(session,file,async()=>'discard');
+    session=startSession(file);
+    await enter(session);
+    await page.ev('__t.root().querySelector(".cbkm-all").click()');
+    check('E3 不保存时撤销本次增删，之前两个对话的标记仍在',await page.ev(`__t.items().length===2 && JSON.parse(localStorage.cbkmData).marks.X[0].mid==="msg_X-a-1"`));
+    await page.close(); page=null;
+    await finishSession(session,file,async()=>'always');
+    session=startSession(file);
+    await enter(session);
+    await selectAndMark(page,'〔X3P1〕',25);
+    await page.close(); page=null;
+    let asked=false;
+    await finishSession(session,file,async()=>{asked=true;return 'once'});
+    await enter(startSession(file));
+    check('E4 以后都保存可跨进程记住选择，不再询问且保留新标记', !asked && session.always && await page.ev('__t.items().length===2 && !localStorage.cbkmBeforeSession'));
+  }catch(e){check('退出保存测试',false,e.message)}
+  finally{await page?.close().catch(()=>{});await site.close();}
 }
 
 // ---------- 场景 C：助手命令行 ----------
@@ -274,9 +397,11 @@ try {
   const only = (args.find((a) => a.startsWith('--only=')) || '').slice(7);
   const want = (part) => !only || only.toUpperCase().includes(part);
   // A. 注入链路 + 公共场景
-  if (want('A')) { await scenarioBasic(ctx); await scenarioVirtual(ctx); await scenarioLegacy(ctx); await scenarioPlain(ctx, server.base); }
+  if (want('A')) { await scenarioBasic(ctx); await scenarioProjects(ctx); await scenarioVirtual(ctx); await scenarioLegacy(ctx); await scenarioPlain(ctx, server.base); }
   // B. 桌面版结构
   if (want('B')) await scenarioDesktop(ctx);
+  if (want('L')) await scenarioMany(ctx);
+  if (want('E')) await scenarioExit(ctx);
   // C. 助手命令行
   if (want('C')) await scenarioCli();
 
