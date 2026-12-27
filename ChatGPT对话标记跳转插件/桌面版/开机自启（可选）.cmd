@@ -1,6 +1,5 @@
 @echo off
-chcp 65001 >nul
-title ChatGPT å¯¹è¯æ ‡è®° - å¼€æœºè‡ªå¯
-powershell.exe -NoProfile -ExecutionPolicy Bypass -File "%~dp0å¼€æœºè‡ªå¯.ps1"
+title ChatGPT ¶Ô»°±ê¼Ç - ¿ª»ú×ÔÆô
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File "%~dp0¿ª»ú×ÔÆô.ps1"
 echo.
 pause

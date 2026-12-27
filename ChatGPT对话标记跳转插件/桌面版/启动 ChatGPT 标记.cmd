@@ -1,18 +1,17 @@
 @echo off
-chcp 65001 >nul
-title ChatGPT å¯¹è¯æ ‡è®°
+title ChatGPT ¶Ô»°±ê¼Ç
 where node >nul 2>nul
 if errorlevel 1 (
-  echo æ²¡æœ‰æ‰¾åˆ° nodeã€‚è¯·å…ˆå®‰è£… Node.jsï¼Œè£…å¥½ä»¥åŽå†è¿è¡Œæœ¬æ–‡ä»¶ã€‚
+  echo Ã»ÓÐÕÒµ½ node¡£ÇëÏÈ°²×° Node.js£¬×°ºÃÒÔºóÔÙÔËÐÐ±¾ÎÄ¼þ¡£
   pause
   exit /b 1
 )
-wscript.exe //nologo "%~dp0é™é»˜è¿è¡Œ.vbs"
+wscript.exe //nologo "%~dp0¾²Ä¬ÔËÐÐ.vbs"
 if errorlevel 1 (
-  echo å¯åŠ¨å¤±è´¥ã€‚å¯ä»¥åœ¨æœ¬æ–‡ä»¶å¤¹æ‰“å¼€å‘½ä»¤è¡Œï¼Œè¿è¡Œï¼šnode ChatGPTæ ‡è®°åŠ©æ‰‹.mjs
+  echo Æô¶¯Ê§°Ü¡£¿ÉÒÔÔÚ±¾ÎÄ¼þ¼Ð´ò¿ªÃüÁîÐÐ£¬ÔËÐÐ£ºnode ChatGPT±ê¼ÇÖúÊÖ.mjs
   pause
   exit /b 1
 )
-echo å·²äº¤ç»™åŽå°è¿è¡Œã€‚å›žåˆ° ChatGPT æ¡Œé¢ç‰ˆï¼Œçª—å£å³ä¾§ä¼šå‡ºçŽ°ä¹¦ç­¾æŒ‰é’®ï¼Œç‚¹å®ƒå¯ä»¥æŸ¥çœ‹æ ‡è®°ã€‚
-timeout /t 5 /nobreak >nul
+echo ÒÑ½»¸øºóÌ¨ÔËÐÐ¡£»Øµ½ ChatGPT ×ÀÃæ°æ£¬´°¿ÚÓÒ²à»á³öÏÖÊéÇ©°´Å¥£¬µãËü¿ÉÒÔ²é¿´±ê¼Ç¡£
+%SystemRoot%\System32\ping.exe -n 6 127.0.0.1 >nul
 exit /b 0
