@@ -9,7 +9,38 @@ Windows 用户只需下载这一个文件。安装包已包含 Node.js，安装�
 [2.0 发布说明](https://github.com/lanche0915/projects-of-lanche/releases/tag/v2.0) · [网页版安装](./使用说明.md#网页版) · [完整使用说明](./使用说明.md) · [反馈问题](https://github.com/lanche0915/projects-of-lanche/issues) · [返回项目集](../README.md)
 
 > [!IMPORTANT]
-> 安装包未签名。助手通过本机调试通道加载功能，请只在可信电脑上使用。若同意重启后应用无法正常关闭，助手可能强制结束进程，未发送的草稿可能丢失。[查看桌面版说明](./使用说明.md#桌面版)
+> 助手通过本机调试通道加载功能，请只在可信电脑上使用。若同意重启后应用无法正常关闭，助手可能强制结束进程，未发送的草稿可能丢失。[查看桌面版说明](./使用说明.md#桌面版)
+
+## Windows 安全提示与文件校验
+
+**2.0 版 EXE 未做数字签名。** 下载或运行时可能看到「不常下载」「未知发布者」或「Windows 已保护你的电脑」。这些提示可能与[微软 SmartScreen 的信誉检查](https://learn.microsoft.com/zh-cn/windows/apps/package-and-deploy/smartscreen-reputation)有关，单凭提示无法判断文件是否含有病毒。
+
+**病毒扫描结果**　2026-12-27 使用 Microsoft Defender 防病毒软件（安全情报版本 `1.467.191.0`）扫描了与 [GitHub 2.0 发布页](https://github.com/lanche0915/projects-of-lanche/releases/tag/v2.0) 下载文件一致的安装包，**未发现威胁**。该结果仅适用于此次扫描，不能保证其他设备或安全软件得到相同结果。
+
+`ChatGPT-Bookmarks-2.0-Setup-x64.exe` 的 SHA-256 校验值为
+
+```text
+68486CD3C4A05FD201975E9CC4E38F40B8433E5DBBD95FED381EE2E4C5CC0EAC
+```
+
+<details>
+<summary>如何在 Windows 上核对 SHA-256</summary>
+
+在文件资源管理器中打开安装包所在文件夹，点击地址栏，输入 `powershell` 并按回车。复制下面的命令运行，无需打开安装包。
+
+```powershell
+(Get-FileHash -LiteralPath '.\ChatGPT-Bookmarks-2.0-Setup-x64.exe' -Algorithm SHA256).Hash
+```
+
+核对全部 64 个字符，字母大小写可忽略。如果浏览器自动给文件名加了序号，请先把命令中的文件名改成实际文件名。校验值一致只能确认文件内容与发布包相同。
+
+</details>
+
+**遇到警告怎么办？**
+
+- **仅提示未知发布者或下载量少**　先取消运行，确认文件来自本仓库的 2.0 发布页，核对校验值，再用已更新的安全软件扫描。只有在确认来源可信、校验一致且扫描未发现威胁后，才考虑继续安装。有疑问就先不要运行。
+- **校验值不同**　不要运行。删除该文件，从发布页重新下载并再次核对。
+- **提示具体威胁、文件被隔离或系统禁止运行**　停止安装，保留隔离状态，不要关闭防护、添加排除项或绕过系统策略。在 Windows 安全中心的[保护历史记录](https://support.microsoft.com/zh-cn/windows/protection-history-f1e5fd95-09b4-46d1-b8c7-1059a1e09708)中查看详情。可[提交 Issue](https://github.com/lanche0915/projects-of-lanche/issues)，附上系统版本、安全软件名称和告警名称，截图请遮住个人信息。受管理的电脑请联系管理员。
 
 ## 第一次使用
 
