@@ -1,0 +1,36 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>ZCode</title>
+<style>body{display:flex}aside{width:260px}main{flex:1}[data-v4-timeline-scroll]{height:680px;overflow:auto}p{padding:16px}</style>
+<aside></aside>
+<main data-focused="true">
+  <div data-session-pane-root data-session-id="sess_A">
+    <div data-v4-timeline-scroll></div>
+    <div contenteditable="true">输入区域</div>
+  </div>
+</main>
+<script>
+  const pane = document.querySelector('[data-session-pane-root]');
+  const list = pane.firstElementChild;
+  function enter(id) {
+    pane.dataset.sessionId='sess_'+id;
+    list.innerHTML=Array.from({length:120},(_,i)=>
+      '<div data-row-id="'+(i+1)+'" class="group/'+(i%2?'assistant':'user')+'-row"><div data-conversation-selectable="true"><p>第'+(i+1)+'条原文</p></div></div>'
+    ).join('');
+    list.scrollTop=0;
+  }
+  for(const id of ['A','B']){
+    const project=document.createElement('section');
+    project.dataset.projectId='p'+id;
+    project.dataset.projectName='项目'+id;
+    project.innerHTML='<button data-testid="virtual-project-toggle" aria-expanded="true">项目'+id+'</button><ul><li data-task-item-key="p'+id+':sess_'+id+'" data-testid="task-item-sess_'+id+'"><span data-task-title-copy>任务'+id+'</span></li></ul>';
+    project.querySelector('li').onclick=()=>enter(id);
+    project.querySelector('button').onclick=e=>{
+      const ul=project.querySelector('ul');
+      ul.hidden=!ul.hidden;
+      e.target.setAttribute('aria-expanded',String(!ul.hidden));
+    };
+    document.querySelector('aside').append(project);
+  }
+  enter('A');
+</script>

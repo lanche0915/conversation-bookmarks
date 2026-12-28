@@ -59,7 +59,14 @@ export class Cdp {
     if (this.closed) return Promise.reject(new Error('调试连接已断开'));
     const id = ++this.id;
     return new Promise((resolve, reject) => {
-      this.pending.set(id, { resolve, reject });
+      // 页面关闭时，浏览器有时不再答复正在进行的附加请求。
+      const timer = setTimeout(() => {
+        if (this.pending.delete(id)) reject(new Error('调试请求超时 ' + method));
+      }, method === 'Target.attachToTarget' ? 5000 : 30000);
+      this.pending.set(id, {
+        resolve(value) { clearTimeout(timer); resolve(value); },
+        reject(error) { clearTimeout(timer); reject(error); },
+      });
       this.ws.send(JSON.stringify({ id, method, params, sessionId }));
     });
   }

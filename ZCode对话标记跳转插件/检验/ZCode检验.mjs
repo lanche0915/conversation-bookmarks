@@ -1,0 +1,131 @@
+// 只在临时浏览器资料目录测试，不读取用户的任务或偏好。
+import assert from 'node:assert/strict';
+import path from 'node:path';
+import {tmpdir} from 'node:os';
+import {spawn} from 'node:child_process';
+import {mkdtempSync,existsSync,rmSync,readFileSync} from 'node:fs';
+import {HERE,sleep,freePort,startServer,newPage,connectBrowser} from './检验基础.mjs';
+import {watchAndInject,loadScript,DEFAULT_MATCH} from '../桌面版/注入器.mjs';
+import {startSession,finishSession,setSavePolicy} from '../桌面版/ZCode标记助手.mjs';
+import {saveMarkdown} from '../桌面版/保存文档.mjs';
+
+const chrome=[process.env.CHROME,'C:/Program Files/Google/Chrome/Application/chrome.exe',
+  'C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe'].find(f=>f&&existsSync(f));
+assert.ok(chrome,'需要 Chrome 或 Edge');
+assert.ok(DEFAULT_MATCH('file:///D:/ZCode/resources/app.asar/out/renderer/index.html'));
+assert.ok(!DEFAULT_MATCH('https://chatgpt.com/')&&!DEFAULT_MATCH('file:///D:/test.html'));
+const profile=mkdtempSync(path.join(tmpdir(),'zcbkm-'));
+const pref=path.join(profile,'prefs.json'), file=path.join(profile,'标记.md');
+const policy=startSession(pref);
+const port=await freePort();
+const site=await startServer(()=>path.join(HERE,'模拟ZCode.html'));
+const child=spawn(chrome,['--headless=new','--remote-debugging-port='+port,'--user-data-dir='+profile,
+  '--no-first-run','--no-default-browser-check','--window-size=1280,900','about:blank'],{stdio:'ignore',windowsHide:true});
+let cdp,watch;
+try {
+  cdp=await connectBrowser(port);
+  watch=await watchAndInject(cdp,{match:url=>url.startsWith(site.base+'/'),source:loadScript(policy),policy,
+    setPolicy:v=>setSavePolicy(policy,v,pref),save:md=>saveMarkdown(md,async()=>file)});
+  const page=await newPage(cdp,site.base+'/test');
+  const host='document.getElementById("cbkm-root")';
+  const shadow=host+'.shadowRoot';
+  const query=sel=>shadow+'.querySelector('+JSON.stringify(sel)+')';
+  const click=async sel=>{
+    await page.wait(query(sel)+'?.offsetWidth>0',4000);
+    const r=await page.ev(query(sel)+'.getBoundingClientRect().toJSON()');
+    await page.click(r.x+r.width/2,r.y+r.height/2);
+  };
+  const open=async()=>{if(await page.ev(host+'.dataset.panel!=="open"'))await click('.cbkm-launcher')};
+  const select=async id=>{
+    await page.ev('(()=>{const r=document.createRange();r.selectNodeContents(document.querySelector("[data-row-id=\\"'+id+'\\"] p"));getSelection().removeAllRanges();getSelection().addRange(r);document.dispatchEvent(new MouseEvent("mouseup",{bubbles:true}));})()');
+    await page.wait(query('.cbkm-selpop')+'.offsetWidth>0',4000);
+  };
+  await page.wait(host+'?.dataset.conv==="sess_A"');
+  const expectSilent=async()=>{
+    let count=0;
+    await finishSession(policy,pref,async()=>{count++;return 'once'});
+    assert.equal(count,0);
+  };
+  await expectSilent();
+  await select(2);
+  await click('.cbkm-mark-note');
+  await page.wait('!'+query('.cbkm-editor')+'.hidden');
+  await page.session.send('Input.insertText',{text:'想法甲'});
+  for(const type of ['keyDown','keyUp'])await page.session.send('Input.dispatchKeyEvent',{type,key:'Enter',code:'Enter',windowsVirtualKeyCode:13});
+  await page.wait(query('.cbkm-editor')+'.hidden',3000);
+  await open();
+  await page.wait(query('.cbkm-item')+'?.textContent.includes("想法甲")',3000);
+  assert.ok(!existsSync(file));
+  console.log('通过 标记并写想法、Enter 完成、面板回看、未提前创建文档');
+  await click('.cbkm-settings');
+  await click('.cbkm-prefs input[value=always]');
+  await page.wait(query('.cbkm-prefs input[value=always]')+'.checked && !'+query('.cbkm-prefs input[value=always]')+'.disabled');
+  assert.ok(policy.always&&startSession(pref).always);
+  await click('.cbkm-prefs input[value=ask]');
+  await page.wait(query('.cbkm-prefs input[value=ask]')+'.checked && !'+query('.cbkm-prefs input[value=ask]')+'.disabled');
+  let asked=false;
+  await finishSession(policy,pref,async()=>{asked=true;return 'once'});
+  assert.ok(asked&&!startSession(pref).always);
+  await page.click(6,400);
+  await page.wait(host+'.dataset.panel==="closed"',2000);
+  console.log('通过 双向切换退出设置、当次生效、点击外部收起');
+  await page.reload();
+  await page.wait(host+'?.dataset.conv==="sess_A"');
+  await open();
+  await page.wait(query('.cbkm-item')+'?.textContent.includes("想法甲")',3000);
+  await click('.cbkm-launcher');
+  await page.ev('document.querySelector("[data-testid=task-item-sess_B]").click()');
+  await page.wait(host+'.dataset.conv==="sess_B"');
+  await select(2);
+  await click('.cbkm-mark');
+  await open();
+  await page.wait(query('.cbkm-item[data-conv=sess_B]')+'?.offsetWidth>0',3000);
+  assert.ok(await page.ev(query('.cbkm-editor')+'.hidden && !'+query('.cbkm-list')+'.textContent.includes("想法甲")'));
+  await click('.cbkm-all');
+  await page.wait(query('.cbkm-item[data-conv=sess_A]')+'?.offsetWidth>0');
+  assert.ok(!existsSync(file));
+  await click('.cbkm-export');
+  for(let i=0;i<60&&!existsSync(file);i++)await sleep(50);
+  const md=readFileSync(file,'utf8');
+  assert.ok(md.includes('想法甲')&&md.indexOf('第2条原文')<md.indexOf('想法甲')&&md.split('第2条原文').length===3);
+  console.log('通过 重载、仅标记、同文不同任务隔离、单文件分组导出');
+  await page.ev('document.querySelector("[data-project-id=pA] button").click()');
+  await page.wait('!'+query('.cbkm-quit')+'.disabled');
+  await click('.cbkm-item[data-conv=sess_A] .cbkm-snip');
+  await page.wait(host+'.dataset.conv==="sess_A" && !!'+host+'.dataset.located',6000);
+  console.log('通过 折叠项目下的跨任务跳转和原文定位');
+  await page.ev('document.querySelector("[data-row-id=\\\"120\\\"]").scrollIntoView({block:"center"})');
+  await sleep(250);
+  await select(120);
+  await click('.cbkm-mark-note');
+  await page.wait('!'+query('.cbkm-editor')+'.hidden');
+  await page.ev('(()=>{const k='+query('.cbkm-key')+';k.value="ctrl";k.dispatchEvent(new Event("change"))})()');
+  await page.session.send('Input.insertText',{text:'尾部想法'});
+  for(const type of ['keyDown','keyUp'])await page.session.send('Input.dispatchKeyEvent',{type,key:'Enter',code:'Enter',windowsVirtualKeyCode:13,modifiers:2});
+  await page.wait(query('.cbkm-editor')+'.hidden',2000);
+  await open();
+  await page.wait(shadow+'.querySelectorAll(".cbkm-item").length===2');
+  await click('.cbkm-item .cbkm-snip');
+  await page.wait('!!'+host+'.dataset.located && document.querySelector("[data-v4-timeline-scroll]").scrollTop<200',5000);
+  console.log('通过 Ctrl + Enter 完成、从第 120 条跳回顶部');
+  await open();
+  await click('.cbkm-all');
+  await page.ev(query('.cbkm-settings')+'.nextElementSibling.click()');
+  await page.ev(query('.cbkm-settings')+'.nextElementSibling.click()');
+  await page.wait('!'+query('.cbkm-item'));
+  await sleep(150);
+  await expectSilent();
+  console.log('通过 空会话、清空最后一条后均不询问');
+  await click('.cbkm-quit');
+  for(let i=0;i<50&&!watch.quitRequested();i++)await sleep(100);
+  assert.ok(watch.quitRequested());
+  console.log('通过 面板退出助手');
+} finally {
+  watch?.stop();
+  if(watch?.quitRequested())cdp=await connectBrowser(port);
+  if(cdp){await cdp.send('Browser.close').catch(()=>{});cdp.close()}
+  await site.close();
+  await sleep(500);
+  if(child.exitCode===null)child.kill();
+  rmSync(profile,{recursive:true,force:true,maxRetries:8,retryDelay:250});
+}

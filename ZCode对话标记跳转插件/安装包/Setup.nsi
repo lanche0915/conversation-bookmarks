@@ -1,0 +1,117 @@
+Unicode true
+ManifestDPIAware true
+RequestExecutionLevel user
+SetCompressor /SOLID zlib
+!include "MUI2.nsh"
+!include "x64.nsh"
+!include "FileFunc.nsh"
+!define PS "$SYSDIR\WindowsPowerShell\v1.0\powershell.exe"
+!macro StopMonitor
+  IfFileExists "$INSTDIR\快捷方式.ps1" 0 +2
+    ExecWait '"$INSTDIR\ZCodeBookmarks.exe" --stop-watch'
+!macroend
+
+!define TITLE "ZCode 对话标记"
+!define UNKEY "Software\Microsoft\Windows\CurrentVersion\Uninstall\ZCodeBookmarks"
+Name "${TITLE}"
+OutFile "..\ZCode-Bookmarks-3.0-Setup-x64.exe"
+InstallDir "$LOCALAPPDATA\Programs\ZCodeBookmarks"
+Icon "${WORK}\bookmark.ico"
+UninstallIcon "${WORK}\bookmark.ico"
+VIProductVersion "3.0.0.0"
+VIAddVersionKey "ProductName" "${TITLE}"
+VIAddVersionKey "FileDescription" "${TITLE} 安装程序"
+VIAddVersionKey "FileVersion" "3.0.0"
+VIAddVersionKey "LegalCopyright" "兰彻"
+BrandingText "ZCode 对话标记 3.0.0"
+!define MUI_WELCOMEPAGE_TITLE "安装 ZCode 对话标记"
+!define MUI_WELCOMEPAGE_TEXT "使用桌面和开始菜单中的 ZCode 图标同时打开应用和标记面板。安装会备份原快捷方式，卸载时还原。$\r$\n$\r$\n安装程序会为当前用户添加登录时启动的等待进程。助手通过本机调试通道连接应用，请仅在可信设备上使用。$\r$\n$\r$\n安装前请先退出旧助手。不会关闭应用或清除标记。"
+!insertmacro MUI_PAGE_WELCOME
+!insertmacro MUI_PAGE_INSTFILES
+!define MUI_FINISHPAGE_RUN "$INSTDIR\ZCodeBookmarks.exe"
+!define MUI_FINISHPAGE_RUN_NOTCHECKED
+!define MUI_FINISHPAGE_RUN_TEXT "启动 ZCode"
+!define MUI_FINISHPAGE_TEXT "下次直接打开桌面的 ZCode 即可。已打开的应用如未显示面板，等工作保存后正常退出一次，再用新入口打开。"
+!insertmacro MUI_PAGE_FINISH
+!insertmacro MUI_UNPAGE_CONFIRM
+!insertmacro MUI_UNPAGE_INSTFILES
+!insertmacro MUI_LANGUAGE "SimpChinese"
+
+Function .onInit
+  ${IfNot} ${RunningX64}
+    MessageBox MB_ICONSTOP "请使用 64 位 Windows。"
+    Abort
+  ${EndIf}
+FunctionEnd
+
+Section
+  SetShellVarContext current
+  SetOutPath "$INSTDIR"
+  !insertmacro StopMonitor
+  File "${WORK}\ZCodeBookmarks.exe"
+  SetOverwrite ifnewer
+  File "/oname=node.exe" "${NODEEXE}"
+  SetOverwrite on
+  File "/oname=Node-LICENSE.txt" "${WORK}\LICENSE"
+  SetOutPath "$INSTDIR\桌面版"
+  File "..\桌面版\ZCode标记助手.mjs"
+  File "..\桌面版\注入器.mjs"
+  File "..\桌面版\cdp.mjs"
+  File "..\桌面版\标记面板.js"
+  File "..\桌面版\保存文档.mjs"
+  SetOutPath "$INSTDIR"
+  WriteUninstaller "$INSTDIR\Uninstall.exe"
+  WriteRegStr HKCU "${UNKEY}" "DisplayName" "${TITLE}"
+  WriteRegStr HKCU "${UNKEY}" "DisplayVersion" "3.0.0"
+  WriteRegStr HKCU "${UNKEY}" "DisplayIcon" "$INSTDIR\ZCodeBookmarks.exe"
+  WriteRegStr HKCU "${UNKEY}" "InstallLocation" "$INSTDIR"
+  WriteRegStr HKCU "${UNKEY}" "UninstallString" '$\"$INSTDIR\Uninstall.exe$\"'
+  WriteRegDWORD HKCU "${UNKEY}" "NoModify" 1
+  WriteRegDWORD HKCU "${UNKEY}" "NoRepair" 1
+  File "快捷方式.ps1"
+  StrCpy $2 ""
+  ${GetParameters} $0
+  ClearErrors
+  ${GetOptions} "$0" "/KeepLegacy" $1
+  IfErrors +2 0
+    StrCpy $2 "-KeepLegacy"
+  nsExec::ExecToStack '"${PS}" -NoLogo -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "$INSTDIR\快捷方式.ps1" $2'
+  Pop $0
+  Pop $1
+  ${If} $0 != 0
+    DetailPrint "$1"
+    MessageBox MB_ICONSTOP "未能配置应用快捷方式。请确认 ZCode 已安装且同名快捷方式指向原应用。" /SD IDOK
+    SetErrorLevel 2
+    Abort
+  ${EndIf}
+  Exec '"$INSTDIR\ZCodeBookmarks.exe" --watch'
+SectionEnd
+
+Section "Uninstall"
+  SetShellVarContext current
+  !insertmacro StopMonitor
+  nsExec::ExecToStack '"${PS}" -NoLogo -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "$INSTDIR\快捷方式.ps1" -Restore'
+  Pop $0
+  Pop $1
+  ${If} $0 != 0
+    MessageBox MB_ICONSTOP "未能还原应用快捷方式。请先关闭助手，再重新卸载。" /SD IDOK
+    SetErrorLevel 2
+    Abort
+  ${EndIf}
+  Delete "$INSTDIR\快捷方式.ps1"
+  DeleteRegKey HKCU "${UNKEY}"
+  Delete "$INSTDIR\ZCodeBookmarks.exe"
+  Delete "$INSTDIR\node.exe"
+  Delete "$INSTDIR\Node-LICENSE.txt"
+  Delete "$INSTDIR\桌面版\ZCode标记助手.mjs"
+  Delete "$INSTDIR\桌面版\注入器.mjs"
+  Delete "$INSTDIR\桌面版\cdp.mjs"
+  Delete "$INSTDIR\桌面版\标记面板.js"
+  Delete "$INSTDIR\桌面版\保存文档.mjs"
+  Delete "$INSTDIR\桌面版\日志\助手.log"
+  Delete "$INSTDIR\桌面版\日志\助手.旧.log"
+  RMDir "$INSTDIR\桌面版\日志"
+  RMDir "$INSTDIR\桌面版"
+  Delete "$INSTDIR\Uninstall.exe"
+  RMDir "$INSTDIR"
+SectionEnd

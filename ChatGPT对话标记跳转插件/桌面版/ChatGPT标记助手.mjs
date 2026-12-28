@@ -2,20 +2,20 @@
 // 给 ChatGPT 桌面版（Windows）加上「对话标记跳转」功能的本地助手。
 //
 // 原理：桌面版是 Chromium 内核。它启动时若带上 --remote-debugging-port，本机会开一个调试通道；
-// 助手连上这个通道，把「插件/content.js」注入到桌面版的对话页面里。不改动应用的任何文件，
+// 助手连上这个通道，把「桌面版/标记面板.js」注入到桌面版的对话页面里。不改动应用的任何文件，
 // 标记数据存在桌面版自己的页面存储（localStorage）里。
 //
 // 用法（一般直接双击「启动 ChatGPT 标记.cmd」）：
-//   node ChatGPT标记助手.mjs              桌面版在运行就注入；不在运行就提示打开并退出
-//   node ChatGPT标记助手.mjs --resident   一直守着：桌面版一启动就自动注入（配合开机自启）
+//   node ChatGPT标记助手.mjs              桌面版在运行就注入；加 --launch 可同时启动应用
+//   node ChatGPT标记助手.mjs --resident   等待已开启本机调试的桌面版
 //   node ChatGPT标记助手.mjs --once       注入完就退出（检验用）
 //   node ChatGPT标记助手.mjs --dry-run    只报告将要做什么，不做任何改动
 //
-// 可选参数：--quiet 不在窗口里打印  --no-wait 桌面版不在运行时直接退出  --yes 需要重启桌面版时不再询问
+// 可选参数：--quiet 不在窗口里打印  --no-wait 桌面版不在运行时直接退出
 //           --match <正则> 只注入网址匹配的页面（默认：桌面版壳页面和 chatgpt.com）
 //           --pid <进程号> 把这个进程当作桌面版主进程（检验时拿别的程序代替桌面版用）
 import { spawn } from 'node:child_process';
-import { appendFileSync, readFileSync, writeFileSync, mkdirSync, renameSync, statSync } from 'node:fs';
+import { appendFileSync, readFileSync, writeFileSync, mkdirSync, renameSync, statSync, unlinkSync } from 'node:fs';
 import { randomUUID } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import path from 'node:path';
@@ -23,6 +23,7 @@ import net from 'node:net';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { Cdp, probeDebuggerPort } from './cdp.mjs';
 import { loadScript, watchAndInject, DEFAULT_MATCH } from './注入器.mjs';
+import { WINDOWS_UI } from './保存文档.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const LOG_FILE = path.join(HERE, '日志', '助手.log');
@@ -51,7 +52,7 @@ export function log(msg) {
 const psQuote = (s) => "'" + String(s).replace(/'/g, "''") + "'";
 function powershell(script, { timeoutMs = 20000 } = {}) {
   return new Promise((resolve, reject) => {
-    const ps = spawn('powershell.exe', ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-Command',
+    const ps = spawn('powershell.exe', ['-NoProfile', '-NonInteractive', '-STA', '-ExecutionPolicy', 'Bypass', '-Command',
       `[Console]::OutputEncoding=[Text.Encoding]::UTF8; $ErrorActionPreference='Stop'; ${script}`], { windowsHide: true });
     let out = '', err = '';
     const timer = setTimeout(() => { ps.kill(); reject(new Error('PowerShell 没有在规定时间内返回')); }, timeoutMs);
@@ -61,13 +62,7 @@ function powershell(script, { timeoutMs = 20000 } = {}) {
     ps.on('close', (code) => { clearTimeout(timer); if (code === 0) resolve(out.trim()); else reject(new Error(err.trim() || `PowerShell 退出码 ${code}`)); });
   });
 }
-async function askYesNo(text, title) {
-  if (flag('--yes')) return true;
-  if (NO_PROMPT) return false;
-  const out = await powershell(`Add-Type -AssemblyName System.Windows.Forms; [System.Windows.Forms.MessageBox]::Show(${psQuote(text)}, ${psQuote(title)}, [System.Windows.Forms.MessageBoxButtons]::YesNo, [System.Windows.Forms.MessageBoxIcon]::Question)`, { timeoutMs: 600000 });
-  return /^\s*yes/i.test(out);
-}
-const showInfo = (text, title) => NO_PROMPT || DRY ? Promise.resolve() : powershell(`Add-Type -AssemblyName System.Windows.Forms; [System.Windows.Forms.MessageBox]::Show(${psQuote(text)}, ${psQuote(title)})`, { timeoutMs: 600000 }).catch(() => {});
+const showInfo = (text, title) => NO_PROMPT || DRY ? Promise.resolve() : powershell(`${WINDOWS_UI} [System.Windows.Forms.MessageBox]::Show(${psQuote(text)}, ${psQuote(title)})`, { timeoutMs: 600000 }).catch(() => {});
 const TITLE = 'ChatGPT 对话标记';
 
 // ---------- 找桌面版 ----------
@@ -108,88 +103,144 @@ async function freePort() {
   });
 }
 
-// 桌面版在运行但没开调试通道：把它重启一次，带上调试参数。其余启动参数（比如代理）原样保留
-async function restartWithDebug(app, { ask }) {
-  const args = splitCommandLine(app.cmdline).slice(1).filter((a) => !/^--remote-debugging-(port|pipe)/.test(a));
+// 通过当前用户的安装记录查找应用。商店版更新时，WindowsApps 下的版本号会变化。
+async function launchInstalled() {
+  const exe = await powershell(`
+    $base = Join-Path $env:LOCALAPPDATA 'ChatGPTBookmarks'
+    $saved = Join-Path $base 'Original-Desktop.lnk'
+    $shortcut = if (Test-Path -LiteralPath $saved) {(New-Object -ComObject WScript.Shell).CreateShortcut($saved).TargetPath}
+    $default = Join-Path $env:LOCALAPPDATA 'Programs\\ChatGPT\\ChatGPT.exe'
+    $registered = (Get-ItemProperty 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\App Paths\\ChatGPT.exe' -ErrorAction SilentlyContinue).'(default)'
+    $menu = Join-Path ([Environment]::GetFolderPath('CommonPrograms')) 'ChatGPT.lnk'
+    $shared = if (Test-Path -LiteralPath $menu) {(New-Object -ComObject WScript.Shell).CreateShortcut($menu).TargetPath}
+    $store = $null
+    if ('ChatGPT' -eq 'ChatGPT') {
+      $pkg = Get-AppxPackage -Name OpenAI.Codex -ErrorAction SilentlyContinue | Select-Object -First 1
+      if ($pkg) { $store = Join-Path $pkg.InstallLocation 'app\\ChatGPT.exe' }
+    }
+    foreach ($file in @($store,$shortcut,$registered,$shared,$default,(Join-Path $env:ProgramFiles 'ChatGPT\\ChatGPT.exe'),'D:\\ChatGPT\\ChatGPT.exe')) {
+      if ($file -and [IO.Path]::GetFileName($file) -eq 'ChatGPT.exe' -and (Test-Path -LiteralPath $file -PathType Leaf)) { $file; break }
+    }
+  `);
+  if (!exe) return null;
   const port = await freePort();
-  const newArgs = [...args, `--remote-debugging-port=${port}`];
-  log(`需要重启桌面版并带上调试参数：${path.basename(app.exe)}`);
-  if (DRY) return port;
-  if (ask && !(await askYesNo('ChatGPT 桌面版正在运行，但没有开调试通道。\n需要把它重启一次才能加上「对话标记」功能，输入框里还没发出去的内容可能会丢。\n\n现在重启吗？', TITLE))) return null;
-  // 先请求正常关闭；它可能只是缩到托盘，所以过几秒还没退就直接结束进程
-  await powershell(`$p = Get-Process -Id ${app.pid} -ErrorAction SilentlyContinue; if ($p) { $null = $p.CloseMainWindow() }`).catch(() => {});
-  for (let i = 0; i < 10; i++) { if (!(await findApp(app.pid).catch(() => null))) break; await sleep(500); }
-  await powershell(`Get-Process -Id ${app.pid} -ErrorAction SilentlyContinue | Stop-Process -Force`).catch(() => {});
-  await sleep(1500);
-  return launchApp(app.exe, newArgs, port);
-}
-
-async function launchApp(exe, args, port) {
-  const child = spawn(exe, args, { detached: true, stdio: 'ignore' });
-  await new Promise((resolve, reject) => { child.once('spawn', resolve); child.once('error', reject); });
+  const args = ['--remote-debugging-address=127.0.0.1', '--remote-debugging-port=' + port];
+  const child = spawn(exe, args, { cwd:path.dirname(exe), detached:true, stdio:'ignore' });
+  await new Promise((resolve,reject)=>{child.once('spawn',resolve);child.once('error',reject)});
   child.unref();
-  log('正在等桌面版启动…');
-  for (let i = 0; i < 120; i++) {
-    if (await probeDebuggerPort(port, { timeoutMs: 800 })) return port;
-    await sleep(500);
+  log('正在等待应用启动…');
+  for(let n=0;n<100;n++) {
+    if(await probeDebuggerPort(port,{timeoutMs:500})) {
+      const app=await findApp();
+      if(app?.port===port) return app;
+    }
+    if(n===20 || n===55) {
+      const app=await findApp();
+      if(app?.port && app.port!==port) return app;
+    }
+    await sleep(350);
   }
-  throw new Error('启动后没有等到调试通道，请检查桌面版是否支持此功能。');
+  return findApp();
 }
 
-// 只在助手侧记录选择和会话编号。对话内容始终留在应用自己的本地存储里。
+// 只在偏好文件中记录选择和会话编号。
 const PREF = path.join(process.env.LOCALAPPDATA || HERE, 'ChatGPTBookmarks', 'save-policy.json');
 export function startSession(file = PREF) {
   let pref = {};
   try { pref = JSON.parse(readFileSync(file, 'utf8')); } catch {}
-  return { id: randomUUID(), always: pref?.always === true, discard: pref?.discard || null };
+  return { id: randomUUID(), changed: new Set(), always: pref?.always === true, discard: pref?.discard || null };
 }
+const REOPEN = 'Local\\ChatGPTBookmarks.Resume.' + (opt('--mutex-port') || MUTEX_PORT);
 export const SAVE_DIALOG = `
-  Add-Type -AssemblyName System.Windows.Forms
+  ${WINDOWS_UI}
   Add-Type -AssemblyName System.Drawing
-  [Windows.Forms.Application]::EnableVisualStyles()
+  $resume = [Threading.EventWaitHandle]::new($false, 'AutoReset', ${psQuote(REOPEN)})
   $form = New-Object Windows.Forms.Form
   $form.Text = 'ChatGPT 对话标记'
-  $form.Font = New-Object Drawing.Font('Microsoft YaHei UI',10)
-  $form.AutoScaleMode = 'Dpi'
-  $form.ClientSize = New-Object Drawing.Size(410,196)
+  $form.AutoScaleMode = 'None'
   $form.StartPosition = 'CenterScreen'
   $form.FormBorderStyle = 'FixedDialog'
   $form.MaximizeBox = $false
   $form.MinimizeBox = $false
   $form.TopMost = $true
+  $scale = [Mark.Native]::GetDpiForWindow($form.Handle) / 96.0
+  function Set-DialogBounds($control, $left, $top, $width, $height) {
+    $control.SetBounds(($left*$scale), ($top*$scale), ($width*$scale), ($height*$scale))
+  }
+  $form.Font = [Drawing.Font]::new('Microsoft YaHei UI', [single](14*$scale), [Drawing.GraphicsUnit]::Pixel)
+  $form.ClientSize = [Drawing.Size]::new((410*$scale),(196*$scale))
   $label = New-Object Windows.Forms.Label
-  $label.Text = '是否保存所有对话的标记？'
-  $label.SetBounds(22,18,360,28)
+  $label.Text = '是否保留所有对话的标记和想法？'
+  Set-DialogBounds $label 22 18 360 28
   $once = New-Object Windows.Forms.RadioButton
   $once.Text = '只保存这一次'
-  $once.SetBounds(24,52,350,26)
+  Set-DialogBounds $once 24 52 350 26
   $once.Checked = $true
   $always = New-Object Windows.Forms.RadioButton
   $always.Text = '以后都保存（不再询问）'
-  $always.SetBounds(24,85,350,26)
+  Set-DialogBounds $always 24 85 350 26
   $save = New-Object Windows.Forms.Button
   $save.Text = '是，保存'
-  $save.SetBounds(276,140,110,34)
+  Set-DialogBounds $save 276 140 110 34
   $save.DialogResult = 'Yes'
   $no = New-Object Windows.Forms.Button
   $no.Text = '不保存本次更改'
-  $no.SetBounds(108,140,155,34)
+  Set-DialogBounds $no 108 140 155 34
   $no.DialogResult = 'No'
   $form.Controls.AddRange(@($label,$once,$always,$save,$no))
   $form.AcceptButton = $save
-  $result = $form.ShowDialog()
+  # 隐藏 PowerShell 控制台时，Windows 也可能隐藏第一次显示的窗体。
+  $form.Add_Shown({
+    $null = [Mark.Native]::ShowWindow($form.Handle,5)
+    $form.Activate()
+  })
+  $timer = New-Object Windows.Forms.Timer
+  $timer.Interval = 200
+  $timer.Add_Tick({
+    if ($resume.WaitOne(0)) { $form.DialogResult = 'Cancel' }
+  })
+  $timer.Start()
+  try { $result = $form.ShowDialog(); $keepAlways = $always.Checked }
+  finally { $timer.Dispose(); $resume.Dispose(); $form.Dispose() }
   if ($result -eq 'No') { 'discard' }
-  elseif ($result -eq 'Yes' -and $always.Checked) { 'always' }
+  elseif ($result -eq 'Yes' -and $keepAlways) { 'always' }
   else { 'once' }
-  $form.Dispose()
 `;
 export async function finishSession(session, file = PREF, choose = () => powershell(SAVE_DIALOG, { timeoutMs: 86400000 })) {
-  if (!session || session.always) return;
+  if (!session || session.always || !session.changed.size) return;
   const answer = await choose();
   const policy = { always: answer === 'always', discard: answer === 'discard' ? session.id : null };
+  writePolicy(file, policy);
+}
+export function setSavePolicy(session, always, file = PREF) {
+  if (!session || typeof always !== 'boolean') throw new Error('保存设置无效');
+  // 尚未打开的窗口仍需要上一次的撤销编号，切换偏好不能丢掉它。
+  writePolicy(file, { always, discard: session.discard });
+  session.always = always;
+}
+function writePolicy(file, policy) {
   mkdirSync(path.dirname(file), { recursive: true });
-  writeFileSync(file + '.tmp', JSON.stringify(policy));
-  renameSync(file + '.tmp', file);
+  const json = JSON.stringify(policy);
+  const temp = file + '.tmp';
+  writeFileSync(temp, json);
+  try { renameSync(temp, file); }
+  catch (error) {
+    // 部分 Windows 加密目录即使文件同目录也会拒绝重命名。
+    if (error.code !== 'EXDEV') throw error;
+    writeFileSync(file, json, { flush: true });
+    unlinkSync(temp);
+  }
+}
+
+// 只有正在等待上次退出选择的助手才创建事件。重新启动时按关窗的默认行为保留本次更改。
+export async function resumePendingExit() {
+  const result = await powershell(`
+    try {
+      $resume = [Threading.EventWaitHandle]::OpenExisting(${psQuote(REOPEN)})
+      try { $resume.Set() } finally { $resume.Dispose() }
+    } catch [Threading.WaitHandleCannotBeOpenedException] { $false }
+  `).catch(() => '');
+  return result === 'True';
 }
 
 async function requireApp() {
@@ -200,23 +251,16 @@ async function requireApp() {
 }
 
 async function activateApp() {
-  await powershell(`$p = Get-Process ChatGPT -ErrorAction SilentlyContinue | Where-Object MainWindowHandle | Select-Object -First 1
-    if ($p) { $null = (New-Object -ComObject WScript.Shell).AppActivate([int]$p.Id) }`).catch(() => {});
-}
-
-// 旧版常驻助手占用同一个锁。只在用户同意时退出这个助手，让新版在下次页面加载时生效。
-async function replaceLegacy() {
-  const query = `$ownerId = (Get-NetTCPConnection -LocalAddress 127.0.0.1 -LocalPort ${MUTEX_PORT} -State Listen -ErrorAction SilentlyContinue | Select-Object -First 1).OwningProcess
-    if ($ownerId) {
-      Get-CimInstance Win32_Process -Filter "ProcessId=$ownerId AND Name='node.exe'" |
-        Where-Object { $_.CommandLine -match '\\\\ChatGPT标记助手\\.mjs"?(?:\\s|$)' -and $_.CommandLine -notmatch '--launch' } |
-        Select-Object -ExpandProperty ProcessId
-    }`;
-  const pid = await powershell(query).catch(() => '');
-  if (!/^\d+$/.test(pid)) { await activateApp(); return false; }
-  if (!(await askYesNo('检测到旧版标记助手。切换到新版将退出旧助手并重启已打开的 ChatGPT。\n如果应用无法正常退出，会强制关闭，未发送的草稿可能丢失。\n\n请先保存草稿。现在切换吗？', TITLE))) return false;
-  if (await powershell(query) === pid) await powershell(`Stop-Process -Id ${Number(pid)}`);
-  return true;
+  const status = await powershell(`$p = Get-Process ChatGPT -ErrorAction SilentlyContinue | Where-Object MainWindowHandle | Select-Object -First 1
+    if ($p) { (New-Object -ComObject WScript.Shell).AppActivate([int]$p.Id) }`).catch(() => '');
+  if (status !== 'True') {
+    // 托盘里可能没有可见窗口。让应用自己的单实例逻辑唤起主窗口。
+    const running = await findApp().catch(()=>null);
+    if (running?.exe && path.basename(running.exe).toLowerCase()===APP_EXE.toLowerCase()) {
+      const child = spawn(running.exe, [], {cwd:path.dirname(running.exe),detached:true,stdio:'ignore'});
+      child.on('error',()=>{}); child.unref();
+    }
+  }
 }
 
 async function acquireMutex(port) {
@@ -233,11 +277,14 @@ export async function main() {
   const pid = opt('--pid');
   if (launch && !(await findApp(pid))) return requireApp();
   let mutex = await acquireMutex(Number(opt('--mutex-port') || MUTEX_PORT));
-  let upgrading = false;
-  if (!mutex && launch && !opt('--mutex-port')) {
-    upgrading = await replaceLegacy();
-    if (upgrading) mutex = await acquireMutex(MUTEX_PORT);
+  if (!mutex && launch && await resumePendingExit()) {
+    log('已保留上次标记和想法，正在重新连接。');
+    for (let n = 0; n < 40 && !mutex; n++) {
+      await sleep(100);
+      mutex = await acquireMutex(Number(opt('--mutex-port') || MUTEX_PORT));
+    }
   }
+  if (!mutex && launch && !pid) await activateApp();
   if (!mutex) { log('助手已经在运行了，不重复启动。'); return 0; }
   const re = opt('--match') ? new RegExp(opt('--match')) : null;   // 检验时用来限定只注入模拟页
   const match = re ? (url) => re.test(url) : DEFAULT_MATCH;
@@ -245,26 +292,35 @@ export async function main() {
 
   let waited = 0;
   for (;;) {
-    const app = await findApp(pid).catch((e) => { log(`查找桌面版出错：${e.message}`); return null; });
+    let app = await findApp(pid).catch((e) => { log(`查找桌面版出错：${e.message}`); return null; });
+    const started = !app && launch && !pid;
+    if (started) app = await launchInstalled();
     if (!app) {
+      if (flag('--attach')) return 0;
       if (resident) { if (waited++ % 150 === 0) log('守候中：等 ChatGPT 桌面版启动…'); await sleep(2000); continue; }
       return requireApp();
     }
-    if (launch && !pid) await activateApp();
+    if (launch && !pid && !started) await activateApp();
     log(`找到桌面版${app.pid ? '（进程 ' + app.pid + '）' : ''}${app.port ? `，调试端口 ${app.port}` : '，但没有开调试通道'}`);
     if (DRY) { log('试运行：到此为止，没有做任何改动。'); return 0; }
 
-    let port = app.port;
-    if (upgrading || !port || !(await probeDebuggerPort(port, { timeoutMs: 800 }))) {
-      if (port && !upgrading) log(`调试端口 ${port} 连不上`);
-      port = await restartWithDebug(app, { ask: !upgrading });
-      if (!port) { log('没有重启桌面版，这次不注入。'); return 3; }
+    const port = app.port;
+    if (!port) {
+      log('当前应用没有开启本机通道，保留正在进行的工作。下次从桌面应用图标启动即可。');
+      if (!resident) return 3;
+      while ((await findApp(app.pid).catch(()=>null))?.pid===app.pid) await sleep(5000);
+      continue;
     }
-
+    for(let n=0;!(await probeDebuggerPort(port,{timeoutMs:800}));n++) {
+      if(n>=50) {log('应用通道暂不可用，未重启应用。');return 3}
+      await sleep(350);
+    }
     const cdp = await Cdp.connect(`http://127.0.0.1:${port}`);
     log('已连上桌面版的调试通道，开始注入…');
     const session = !once && !NO_PROMPT && !pid ? startSession() : null;
-    const watcher = await watchAndInject(cdp, { source: loadScript(session), match, log });
+    const options = { source: loadScript(session), match, log, policy: session,
+      setPolicy: always => setSavePolicy(session, always) };
+    const watcher = await watchAndInject(cdp, options);
     if (once) {
       for (let i = 0; i < 50 && watcher.count() === 0; i++) await sleep(200);
       log(`完成：已给 ${watcher.count()} 个页面加上标记功能。`);
@@ -274,24 +330,29 @@ export async function main() {
     }
     const reason = await cdp.whenClosed();
     watcher.stop();
-    log(`和桌面版的连接断了（${reason}）`);
+    let manualExit = watcher.quitRequested();
+    if (!manualExit) log(`和桌面版的连接断了（${reason}）`);
     if (session) {
       // 调试连接比进程早关。等待实际退出，不能在退出途中重启 ChatGPT。
-      for (;;) {
+      while (!manualExit) {
         await sleep(650);
         const running = await findApp();
         if (!running || running.port !== port) break;
         if (await probeDebuggerPort(port, { timeoutMs: 800 })) {
           log('调试连接已恢复，继续等待应用退出。');
           const connection = await Cdp.connect(`http://127.0.0.1:${port}`);
-          const renewed = await watchAndInject(connection, { source: loadScript(session), match, log });
+          const renewed = await watchAndInject(connection, { ...options, source: loadScript(session) });
           await connection.whenClosed();
           renewed.stop();
+          manualExit = renewed.quitRequested();
         }
       }
-      await finishSession(session);
+      // 手动退出与关闭 ChatGPT 共用一次保存选择，包括重连后的会话。
+      try { await finishSession(session); }
+      catch (e) { log('未能更新退出偏好，标记和想法仍保留在应用中。' + (e.code || '')); }
     }
-    if (!resident) { log('桌面版已退出，助手也退出。下次可通过「ChatGPT 对话标记」快捷方式启动。'); return 0; }
+    if (manualExit) { log('已从面板退出助手，ChatGPT 继续运行。'); return 0; }
+    if (!resident) { log('桌面版已退出，助手也退出。下次从应用图标启动即可。'); return 0; }
   }
 }
 
@@ -302,7 +363,7 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
     (e) => {
       log(`出错：${e.message}`);
       const done = () => process.exit(1);
-      if (NO_PROMPT || DRY) done(); else showInfo(`出了点问题：${e.message}\n详细信息见「日志」文件夹里的「助手.log」。`, TITLE).then(done, done);
+      if (NO_PROMPT || DRY || flag('--attach')) done(); else showInfo(`出了点问题：${e.message}\n详细信息见「日志」文件夹里的「助手.log」。`, TITLE).then(done, done);
     },
   );
 }

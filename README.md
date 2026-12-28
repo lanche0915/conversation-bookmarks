@@ -1,71 +1,31 @@
 # 兰彻的项目集
 
-这里收录我为学习和日常工作做的小工具。
+## ChatGPT 与 ZCode 对话标记 3.0
 
-## [ChatGPT 对话标记跳转](./ChatGPT对话标记跳转插件/)
+在长对话里选中一句话，记下当时的想法。以后点击摘录就能回到原文，也可以把整组摘录和想法保存成一份 Markdown 笔记。
 
-### 现已推出 2.0 版本
+| Windows x64 客户端 | 安装包 | 说明与源码 |
+| --- | --- | --- |
+| ChatGPT | [下载 ChatGPT 3.0 安装包](https://github.com/lanche0915/projects-of-lanche/releases/download/v3.0/ChatGPT-Bookmarks-3.0-Setup-x64.exe) | [使用说明](./ChatGPT对话标记跳转插件/使用说明.md) · [项目目录](./ChatGPT对话标记跳转插件/) |
+| ZCode | [下载 ZCode 3.0 安装包](https://github.com/lanche0915/projects-of-lanche/releases/download/v3.0/ZCode-Bookmarks-3.0-Setup-x64.exe) | [使用说明](./ZCode对话标记跳转插件/使用说明.md) · [项目目录](./ZCode对话标记跳转插件/) |
 
-**[下载 2.0 版 Windows 安装包（EXE，x64，约 35 MB）](https://github.com/lanche0915/projects-of-lanche/releases/download/v2.0/ChatGPT-Bookmarks-2.0-Setup-x64.exe)** · [发布说明](https://github.com/lanche0915/projects-of-lanche/releases/tag/v2.0) · [Chrome / Edge 安装方法](./ChatGPT对话标记跳转插件/使用说明.md#网页版)
+[3.0 发布说明和 SHA-256 校验值](https://github.com/lanche0915/projects-of-lanche/releases/tag/v3.0) · [ChatGPT 浏览器扩展 2.0](./ChatGPT对话标记跳转插件/使用说明.md#网页版) · [反馈问题](https://github.com/lanche0915/projects-of-lanche/issues)
 
-Windows 用户只需下载这一个文件。安装包已包含 Node.js，安装后会自动创建桌面和开始菜单快捷方式。请先打开已安装的 ChatGPT 桌面版，再双击「ChatGPT 对话标记」。如果提示重启，请先保存草稿。
+### 3.0 的变化
 
-### Windows 安全提示与文件校验
+- **直接打开应用。** 安装后，双击桌面的 ChatGPT 或 ZCode，标记面板会一起加载。安装时备份原快捷方式，卸载时还原。
+- **没有内容要保存就安静退出。** 只浏览、只改设置、没有标记或改完又恢复原样，都不再弹出保存框。删除最后一条后保持清空。需要恢复提示时点 🔖 → 设置 → 每次退出时询问。
+- **两种标记方式。** 选「标记这段」直接收藏，选「标记并写想法」在旁边记录。默认按 Enter 完成，也可改用 Ctrl + Enter。
+- **集中导出。** 在「当前对话」或「全部对话」点「保存为 Markdown」，每条先列原文，后列想法。输入和退出不会生成文件。
 
-**2.0 版 EXE 未做数字签名。** 下载或运行时可能看到「不常下载」「未知发布者」或「Windows 已保护你的电脑」。这些提示可能与[微软 SmartScreen 的信誉检查](https://learn.microsoft.com/zh-cn/windows/apps/package-and-deploy/smartscreen-reputation)有关，单凭提示无法判断文件是否含有病毒。
+![模拟对话中的全部标记，原文下方显示对应的想法](./ChatGPT对话标记跳转插件/docs/notes-3.0.png)
 
-**病毒扫描结果**　2026-12-27 使用 Microsoft Defender 防病毒软件（安全情报版本 `1.467.191.0`）扫描了与 [GitHub 2.0 发布页](https://github.com/lanche0915/projects-of-lanche/releases/tag/v2.0) 下载文件一致的安装包，**未发现威胁**。该结果仅适用于此次扫描，不能保证其他设备或安全软件得到相同结果。
+### 安装前须知
 
-`ChatGPT-Bookmarks-2.0-Setup-x64.exe` 的 SHA-256 校验值为
+两个安装包均自带 Node.js，未做数字签名。请先安装对应的 Windows 客户端。升级前请从旧面板退出助手。安装程序会为当前用户配置桌面、开始菜单和登录时运行的等待进程。标记与想法留在各自应用的本地存储中，不随账号同步。
 
-```text
-68486CD3C4A05FD201975E9CC4E38F40B8433E5DBBD95FED381EE2E4C5CC0EAC
-```
+助手使用仅限本机的调试通道，请只在可信设备上使用。若应用已经在运行，或通过旧任务栏固定项等其他入口启动，可能缺少启动参数。请在保存工作后正常退出一次，再从桌面应用图标打开。助手不会强制重启应用。
 
-<details>
-<summary>如何在 Windows 上核对 SHA-256</summary>
+### 以前的版本
 
-在文件资源管理器中打开安装包所在文件夹，点击地址栏，输入 `powershell` 并按回车。复制下面的命令运行，无需打开安装包。
-
-```powershell
-(Get-FileHash -LiteralPath '.\ChatGPT-Bookmarks-2.0-Setup-x64.exe' -Algorithm SHA256).Hash
-```
-
-核对全部 64 个字符，字母大小写可忽略。如果浏览器自动给文件名加了序号，请先把命令中的文件名改成实际文件名。校验值一致只能确认文件内容与发布包相同。
-
-</details>
-
-**遇到警告怎么办？**
-
-- **仅提示未知发布者或下载量少**　先取消运行，确认文件来自本仓库的 2.0 发布页，核对校验值，再用已更新的安全软件扫描。只有在确认来源可信、校验一致且扫描未发现威胁后，才考虑继续安装。有疑问就先不要运行。
-- **校验值不同**　不要运行。删除该文件，从发布页重新下载并再次核对。
-- **提示具体威胁、文件被隔离或系统禁止运行**　停止安装，保留隔离状态，不要关闭防护、添加排除项或绕过系统策略。在 Windows 安全中心的[保护历史记录](https://support.microsoft.com/zh-cn/windows/protection-history-f1e5fd95-09b4-46d1-b8c7-1059a1e09708)中查看详情。可[提交 Issue](https://github.com/lanche0915/projects-of-lanche/issues)，附上系统版本、安全软件名称和告警名称，截图请遮住个人信息。受管理的电脑请联系管理员。
-
-### 使用示例
-
-读论文时，看到一句值得回头看的回答，选中它，点「标记这段」。即使后来又追问了几十轮，或切换到另一个项目，也能从右侧 🔖 的「全部对话」里点回原句。
-
-![2.0 模拟对话截图。当前「论文阅读」项目有两处黄色标记，「全部对话」还列出了「开题准备」项目的一条标记。](./ChatGPT对话标记跳转插件/docs/bookmarks.png)
-
-### 2.0 更新了什么
-
-| 变化 | 2.0 的使用体验 |
-| --- | --- |
-| 长对话标记不再随滚动消失 | 按整个对话保存标记。即使上文暂时没有加载，打开面板仍能看到早先的条目，点击就能找回原文。能确认归属的旧标记会自动合并到对应对话。 |
-| 跨项目跳转 | 「全部对话」按项目和对话显示标记。点另一项目的摘录，网页版会打开原路径，桌面版会尝试展开项目并定位原文。 |
-| Windows 安装和启动 | 一个 EXE 包含运行环境，安装时自动创建桌面和开始菜单快捷方式。ChatGPT 没开时只提示先启动，助手随即退出。 |
-| 重复标记不再加深颜色 | 重复点同一段或选择同一位置只显示一条。旧版重复项合并显示，不同位置的相同文字仍可分别标记。 |
-| 退出时选择是否保存 | 完全退出桌面版后，可选「只保存这一次」或「以后都保存」。后者会记住选择，不再询问。选择「不保存本次更改」会在下次启动助手时恢复本次编辑前的标记。 |
-| 清空范围更明确 | 「当前对话」里的「清空」只影响当前对话。「全部对话」里的「全部清空」会移除所有项目的标记。两者都需要再次确认。 |
-| 滚动时收起面板 | 滚动聊天正文时只保留圆形书签按钮，滚动标记列表时面板保持展开。 |
-| 多标签页保存 | 同时在两个项目的标签页添加标记时，分别保留两边的改动，减少互相覆盖。 |
-
-在 **120 轮模拟对话**中，每轮各做一个标记。滚到最底部、切换项目再重新加载后，面板仍能列出全部 120 条，点击第 1、60、120 条都能回到原文。没有设置固定条数上限，容量取决于本地存储空间。
-
-### 1.0 版本回顾
-
-[1.0 版](https://github.com/lanche0915/projects-of-lanche/releases/tag/v1.0) 支持在当前对话中选中文字或标记整段，按提问和摘要查找，点击跳回原文并高亮。提供 Chrome / Edge 扩展和 Windows 脚本助手，桌面用户需要自行准备 Node.js。
-
-标记只存在当前浏览器配置或桌面应用中，两端独立，不随 ChatGPT 账号跨电脑同步。Windows 助手会使用本机调试通道，请先阅读[安装与重启说明](./ChatGPT对话标记跳转插件/使用说明.md#桌面版)。
-
-[使用说明](./ChatGPT对话标记跳转插件/使用说明.md) · [源码与检验方法](./ChatGPT对话标记跳转插件/README.md) · [反馈问题](https://github.com/lanche0915/projects-of-lanche/issues)
+[2.0](https://github.com/lanche0915/projects-of-lanche/releases/tag/v2.0) 增加跨项目跳转、长对话定位和 Windows 安装包。[1.0](https://github.com/lanche0915/projects-of-lanche/releases/tag/v1.0) 支持在 ChatGPT 当前对话中标记和跳转。

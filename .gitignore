@@ -18,3 +18,5 @@ desktop.ini
 # 安装程序由 GitHub Releases 分发
 /ChatGPT对话标记跳转插件/*Setup*x64.exe
 **/.build-*/
+
+/ZCode对话标记跳转插件/*Setup*x64.exe
