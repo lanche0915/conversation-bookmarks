@@ -1,3 +1,4 @@
+import {testLauncher} from './悬浮球检验.mjs';
 // 桌面版检验.mjs
 // 桌面版助手的检验（全程不碰真实的 ChatGPT 桌面版，用的是模拟页和一个冒充桌面版的无头浏览器）：
 //   A. 用助手的注入器把脚本送进仿网页版模拟页，跑公共场景（基础 / 长对话 / 旧版结构 / 普通脚本）
@@ -96,7 +97,7 @@ async function scenarioDesktop(ctx) {
     const quote = await selectAndMark(page, '〔B2P2〕', 24);
     await page.wait('__t.items().length === 1', 2000, '面板出现第 1 条');
     const [item1] = await page.ev('__t.items()');
-    check('D4 桌面版结构下选中文字 → 点「标记这段」→ 条目带所选原文和对应的提问', item1.text.includes(quote.slice(0, 12)) && item1.text.includes('第 3 个问题'), item1.text);
+    check('D4 桌面版结构下选中文字 → 点「标记」→ 条目带所选原文和对应的提问', item1.text.includes(quote.slice(0, 12)) && item1.text.includes('第 3 个问题'), item1.text);
     check('D4a 原文高亮样式生效', (await page.ev('__t.hlStyle("〔B2P2〕")')) === HL_COLOR, await page.ev('__t.hlStyle("〔B2P2〕")'));
     await page.ev('__t.scroller().scrollTop = 0');
     await sleep(240);
@@ -105,11 +106,11 @@ async function scenarioDesktop(ctx) {
     check('D4b 翻到过顶部后，条目显示「第 3 轮回答」', true, (await page.ev('__t.items()[0].text')).slice(0, 44));
 
     await hoverAndMark(page, '〔B4P3〕');
-    await page.wait('__t.items().length === 2', 2000, '悬停标记后出现第 2 条');
+    await page.wait('__t.items().length === 2', 2000, '整段标记后出现第 2 条');
     await hoverAndMark(page, '〔UB5〕');
     await page.wait('__t.items().length === 3', 2000, '标记用户提问后出现第 3 条');
     const items = await page.ev('__t.items()');
-    check('D5 悬停段落可标记整段；悬停自己的提问可标记整条提问（标成「我的提问」）', items[1].text.includes('〔B4P3〕') && items[2].text.includes('我的提问') && items[2].text.includes('〔UB5〕'), items.map((i) => i.text.slice(0, 22)));
+    check('D5 「标记这段」能标记整段回答和整条提问（标成「我的提问」）', items[1].text.includes('〔B4P3〕') && items[2].text.includes('我的提问') && items[2].text.includes('〔UB5〕'), items.map((i) => i.text.slice(0, 22)));
     await page.ev('__t.show("〔B4P3〕")');
     await sleep(200);
     await openPanel(page);
@@ -213,8 +214,9 @@ async function scenarioMany(ctx) {
         await frame(); await frame();
         const p = __t.node('〔L'+i+'P1〕').parentElement;
         ids.add(p.closest('[data-history-message-id]').dataset.contentSearchUnitKey.split(':')[0]);
-        p.dispatchEvent(new MouseEvent('mouseover',{bubbles:true}));
-        root.querySelector('.cbkm-hover').click();
+        __t.select('〔L'+i+'P1〕', 2);
+        await new Promise(r=>setTimeout(r,0));
+        root.querySelector('.cbkm-mark-paragraph').click();
         if(+root.querySelector('.cbkm-launcher .cbkm-count').textContent !== i+1) return {failed:i};
       }
       return {turns:ids.size, earlierGone:!__t.node('〔L0P1〕')};
@@ -298,6 +300,23 @@ async function scenarioExit(ctx) {
     await enter(session);
     await page.ev('__t.root().querySelector(".cbkm-all").click()');
     check('E2 只保存这一次会保留所有对话，下次仍询问', !session.always && await page.ev('__t.items().length===2'));
+    const recolor = async id => {
+      await page.ev('__t.root().querySelector(".cbkm-num").click()');
+      await page.ev('Array.from(__t.root().querySelectorAll(".cbkm-swatch")).find(el=>el.dataset.color==='+JSON.stringify(id)+').click()');
+      await sleep(120);
+    };
+    await recolor('05');
+    check('E色1 单独修改颜色视为本次编辑',session.changed.size===1 && await page.ev('CSS.highlights.has("cbkmMark-05")'));
+    await recolor('01');
+    check('E色2 改回原色不再询问',session.changed.size===0);
+    await recolor('04');
+    await page.close();page=null;
+    let colorPrompts=0;
+    await finishSession(session,file,async()=>{colorPrompts++;return 'discard'});
+    session=startSession(file);
+    await enter(session);
+    check('E色3 放弃本次改色后恢复原色',colorPrompts===1 && await page.ev('CSS.highlights.has("cbkmMark") && __t.root().querySelector(".cbkm-item").dataset.color==="01"'));
+    await page.ev('__t.root().querySelector(".cbkm-all").click()');
     await page.ev('__t.tool("全部清空").click(); __t.tool("确认清空全部？").click()');
     await page.ev('__t.root().querySelector(".cbkm-current").click()');
     await selectAndMark(page,'〔X2P2〕',20);
@@ -367,6 +386,62 @@ async function scenarioSettings(ctx) {
   finally {await page.close();await peer.close();watch.stop();await site.close()}
 }
 
+async function scenarioColors(ctx) {
+  const page = await ctx.newPage();
+  const site=await startServer(()=>path.join(HERE,'模拟桌面版.html'));
+  const file=path.join(profile,'colors.json');
+  const policy=startSession(file);
+  const watcher=await watchAndInject(ctx.cdp,{match:url=>url.startsWith(site.base+'/'),source:loadScript(policy),policy});
+  const click=async sel=>{
+    const q='__t.root().querySelector('+JSON.stringify(sel)+')';
+    await page.wait(q+'?.offsetWidth>0',2500);
+    const r=await page.ev('__t.rect('+q+')');
+    await page.click(r.x,r.y);
+  };
+  const choose=id=>click('.cbkm-swatch[data-color="'+id+'"]');
+  const ids=['01','03','04','05','08','10','12'];
+  const data='JSON.parse(localStorage.cbkmData || "{}")';
+  const highlights='[...CSS.highlights.keys()].filter(k=>k.startsWith("cbkmMark")).sort()';
+  try {
+    await page.goto(site.base+'/desk?threads=T:10');
+    await page.wait(READY);await page.ev(HELPERS_D);await clickThread(page,'T');await click('.cbkm-launcher');
+    for (const [i,id] of ids.entries()) {
+      const token='〔T'+i+'P2〕';
+      await page.ev('__t.show('+JSON.stringify(token)+')');
+      await sleep(170);
+      const quote=await page.ev('__t.select('+JSON.stringify(token)+', 13)');
+      await click('.cbkm-color');
+      if(!i){
+        check('P色1 只有选定的七种颜色，原版黄为默认色',await page.ev('Array.from(__t.root().querySelectorAll(".cbkm-swatch"),e=>e.dataset.color).join(",")==="01,03,04,05,08,10,12" && __t.root().querySelector(".cbkm-color").dataset.color==="01"'));
+      }
+      if(i===3)await page.shot('色板 选文工具条.png');
+      await choose(id);
+      if(await page.ev('getSelection().toString()')!==quote)throw Error('选色后丢失选区');
+      if(!i)check('P色2 只选颜色不产生标记和退出询问',!policy.changed.size);
+      await click(i===1?'.cbkm-mark-note':i===2?'.cbkm-mark-paragraph':'.cbkm-mark');
+      if(i===1){
+        await page.session.send('Input.insertText',{text:'保留这条想法'});
+        await click('.cbkm-done');
+      }
+      await page.wait(data+'.marks?.T?.['+i+']?.color==='+JSON.stringify(id),2500);
+    }
+    check('P色3 三种操作共用当前颜色，七种高亮同时存在',(await page.ev(highlights)).length===7);
+    await openPanel(page);
+    check('P色4 标记面板颜色与选色一致',await page.ev('Array.from(__t.root().querySelectorAll(".cbkm-item"),e=>e.dataset.color).join(",")==="01,03,04,05,08,10,12"'));
+    await page.shot('色板 标记面板.png');
+    await click('.cbkm-item[data-color="03"] .cbkm-num');
+    await choose('08');
+    await page.wait(data+'.marks.T[1].color==="08"',2000);
+    check('P色5 改色后想法、数量和上次选色保留',await page.ev(data+'.marks.T[1].note==="保留这条想法" && __t.items().length===7 && '+data+'.settings.markColor==="12" && CSS.highlights.get("cbkmMark-08").size===2 && !CSS.highlights.has("cbkmMark-03")'));
+    await page.ev('(()=>{const d='+data+';delete d.marks.T[0].color;localStorage.cbkmData=JSON.stringify(d)})()');
+    await page.reload();await page.wait(READY);await page.ev(HELPERS_D);await clickThread(page,'T');
+    check('P色6 重载后恢复工具条颜色和旧标记，旧版默认黄色',await page.ev('__t.root().querySelector(".cbkm-color").dataset.color==="12" && __t.root().querySelector(".cbkm-item").dataset.color==="01" && CSS.highlights.get("cbkmMark-08").size===2'));
+    await page.ev('__t.root().querySelector(".cbkm-tools button").click()');
+    check('P色7 关闭高亮会移除所有颜色',(await page.ev(highlights)).length===0);
+  }catch(e){check('标记配色场景',false,e.message)}
+  finally {watcher.stop();await page.close();await site.close()}
+}
+
 async function scenarioNotes(ctx) {
   const page = await ctx.newPage();
   const file = path.join(profile, '我的标记 测试.md');
@@ -383,19 +458,24 @@ async function scenarioNotes(ctx) {
     await page.session.send('Input.dispatchKeyEvent',{...key,type:'keyUp'});
   }
   const closed = '__t.root().querySelector(".cbkm-editor").hidden';
-  async function add(token, hover = false, only = false) {
+  async function add(token, paragraph = false, only = false) {
     await page.ev(`__t.show("${token}")`);
     await sleep(160);
-    if (hover) {
-      const r = await page.ev(`__t.tokenRect("${token}")`);
+    if (paragraph) {
+      const r = await page.ev('__t.tokenRect('+JSON.stringify(token)+')');
       await page.mouse('mouseMoved', r.x, r.y);
-    } else await page.ev(`__t.select("${token}", 800)`);
-    const selector = hover ? '.cbkm-hover' : only ? '.cbkm-mark' : '.cbkm-mark-note';
+      check('K0 悬停无红标签或工具条', await page.ev('!__t.root().querySelector(".cbkm-hover") && !__t.root().querySelector(".cbkm-selpop").offsetWidth'));
+    }
+    await page.ev('__t.select('+JSON.stringify(token)+', '+(paragraph?2:800)+')');
+    const selector = paragraph ? '.cbkm-mark-paragraph' : only ? '.cbkm-mark' : '.cbkm-mark-note';
     await page.wait(`__t.root().querySelector("${selector}").offsetWidth>0`, 2000);
-    if (only) await page.shot('N0 两种标记方式.png');
+    if (only) {
+      check('K0a 三个按钮文字及顺序',await page.ev('Array.from(__t.root().querySelectorAll(".cbkm-selpop button:not(.cbkm-color)"),b=>b.textContent).join("/") === "标记/写想法/标记这段"'));
+      await page.shot('N0 选文工具条.png');
+    }
     await click(selector);
-    if (only || hover) {
-      check(hover ? 'K2 整段标记不打开想法框' : 'K1 只标记不打开想法框', await page.ev(closed));
+    if (only || paragraph) {
+      check(paragraph ? 'K2 整段标记不打开想法框' : 'K1 只标记不打开想法框', await page.ev(closed));
       return;
     }
     await page.wait(`__t.root().activeElement===${field}`, 2000, '输入框获得焦点');
@@ -628,12 +708,21 @@ try {
   const only = (args.find((a) => a.startsWith('--only=')) || '').slice(7);
   const want = (part) => !only || only.toUpperCase().includes(part);
   // A. 注入链路 + 公共场景
+  if (want('F')) {
+    const page=await ctx.newPage();
+    try {
+      await openDesk(page);
+      await testLauncher(page,'cbkmData');
+      check('F 悬浮球拖动与位置恢复',true);
+    } finally { await page.close(); }
+  }
   if (want('A')) { await scenarioBasic(ctx); await scenarioProjects(ctx); await scenarioVirtual(ctx); await scenarioLegacy(ctx); await scenarioPlain(ctx, server.base); }
   // B. 桌面版结构
   if (want('B')) await scenarioDesktop(ctx);
   if (want('L')) await scenarioMany(ctx);
   if (want('E')) await scenarioExit(ctx);
   if (want('S')) await scenarioSettings(ctx);
+  if (want('P')) await scenarioColors(ctx);
   if (want('N')) await scenarioNotes(ctx);
   // C. 助手命令行
   if (want('C')) await scenarioCli();

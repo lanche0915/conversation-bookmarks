@@ -10,9 +10,21 @@ export const WINDOWS_UI = `
     [System.Runtime.InteropServices.DllImport("user32.dll")] public static extern System.IntPtr SetThreadDpiAwarenessContext(System.IntPtr context);
     [System.Runtime.InteropServices.DllImport("user32.dll")] public static extern int GetDpiForWindow(System.IntPtr hwnd);
     [System.Runtime.InteropServices.DllImport("user32.dll")] public static extern bool ShowWindow(System.IntPtr h, int cmd);'
-  $null = [Mark.Native]::SetThreadDpiAwarenessContext([IntPtr](-4))
+  # 优先选择每显示器 V2，在旧系统上回退到每显示器 V1。
+  foreach ($mode in -4,-3,-2) {
+    try { if ([Mark.Native]::SetThreadDpiAwarenessContext([IntPtr]$mode) -ne [IntPtr]::Zero) { break } }
+    catch { break }
+  }
   Add-Type -AssemblyName System.Windows.Forms
   [Windows.Forms.Application]::EnableVisualStyles()
+  function Get-DialogDpi($window) {
+    try {
+      $dpi = [Mark.Native]::GetDpiForWindow($window.Handle)
+      if ($dpi -gt 0) { return $dpi }
+    } catch {}
+    $g = $window.CreateGraphics()
+    try { return [Math]::Max(1, [int]$g.DpiX) } finally { $g.Dispose() }
+  }
 `;
 
 // 页面只能提供正文。文件名和目录完全由用户在本机对话框里选择。

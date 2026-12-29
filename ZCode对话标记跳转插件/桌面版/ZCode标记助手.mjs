@@ -166,32 +166,42 @@ export const SAVE_DIALOG = `
   $form.MaximizeBox = $false
   $form.MinimizeBox = $false
   $form.TopMost = $true
-  $scale = [Mark.Native]::GetDpiForWindow($form.Handle) / 96.0
   function Set-DialogBounds($control, $left, $top, $width, $height) {
     $control.SetBounds(($left*$scale), ($top*$scale), ($width*$scale), ($height*$scale))
   }
-  $form.Font = [Drawing.Font]::new('Microsoft YaHei UI', [single](14*$scale), [Drawing.GraphicsUnit]::Pixel)
-  $form.ClientSize = [Drawing.Size]::new((410*$scale),(196*$scale))
   $label = New-Object Windows.Forms.Label
   $label.Text = '是否保留所有对话的标记和想法？'
-  Set-DialogBounds $label 22 18 360 28
   $once = New-Object Windows.Forms.RadioButton
   $once.Text = '只保存这一次'
-  Set-DialogBounds $once 24 52 350 26
   $once.Checked = $true
   $always = New-Object Windows.Forms.RadioButton
   $always.Text = '以后都保存（不再询问）'
-  Set-DialogBounds $always 24 85 350 26
   $save = New-Object Windows.Forms.Button
   $save.Text = '是，保存'
-  Set-DialogBounds $save 276 140 110 34
   $save.DialogResult = 'Yes'
   $no = New-Object Windows.Forms.Button
   $no.Text = '不保存本次更改'
-  Set-DialogBounds $no 108 140 155 34
   $no.DialogResult = 'No'
   $form.Controls.AddRange(@($label,$once,$always,$save,$no))
   $form.AcceptButton = $save
+  # 每次按 96 DPI 的原始布局重算，跨屏往返时不会反复累乘。
+  function Update-DialogLayout([int]$dpi) {
+    if ($dpi -le 0 -or $form.Tag -eq $dpi) { return }
+    $form.Tag = $dpi
+    $scale = $dpi / 96.0
+    $form.SuspendLayout()
+    try {
+      $form.Font = [Drawing.Font]::new('Microsoft YaHei UI', [single](14*$scale), [Drawing.GraphicsUnit]::Pixel)
+      $form.ClientSize = [Drawing.Size]::new((410*$scale),(196*$scale))
+      Set-DialogBounds $label 22 18 360 28
+      Set-DialogBounds $once 24 52 350 26
+      Set-DialogBounds $always 24 85 350 26
+      Set-DialogBounds $save 276 140 110 34
+      Set-DialogBounds $no 108 140 155 34
+    } finally { $form.ResumeLayout() }
+  }
+  Update-DialogLayout (Get-DialogDpi $form)
+  $form.Add_ResizeEnd({ Update-DialogLayout (Get-DialogDpi $form) })
   # 隐藏 PowerShell 控制台时，Windows 也可能隐藏第一次显示的窗体。
   $form.Add_Shown({
     $null = [Mark.Native]::ShowWindow($form.Handle,5)
@@ -200,6 +210,7 @@ export const SAVE_DIALOG = `
   $timer = New-Object Windows.Forms.Timer
   $timer.Interval = 200
   $timer.Add_Tick({
+    Update-DialogLayout (Get-DialogDpi $form)
     if ($resume.WaitOne(0)) { $form.DialogResult = 'Cancel' }
   })
   $timer.Start()
@@ -278,12 +289,20 @@ async function acquireMutex(port) {
 export async function main() {
   const launch = flag('--launch') && !DRY;
   const pid = opt('--pid');
-  let mutex = await acquireMutex(Number(opt('--mutex-port') || MUTEX_PORT));
+  const lockPort = Number(opt('--mutex-port') || MUTEX_PORT);
+  let mutex = await acquireMutex(lockPort);
+  // 快速重开时，上一轮助手可能还在收尾。等待它释放端口，避免错过本次启动。
+  if (!mutex && !pid && (flag('--attach') || (launch && !(await findApp().catch(() => true))))) {
+    for (let n = 0; n < 20 && !mutex; n++) {
+      await sleep(100);
+      mutex = await acquireMutex(lockPort);
+    }
+  }
   if (!mutex && launch && await resumePendingExit()) {
     log('已保留上次标记和想法，正在重新连接。');
     for (let n = 0; n < 40 && !mutex; n++) {
       await sleep(100);
-      mutex = await acquireMutex(Number(opt('--mutex-port') || MUTEX_PORT));
+      mutex = await acquireMutex(lockPort);
     }
   }
   if (!mutex && launch && !pid) await activateApp();

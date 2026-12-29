@@ -45,8 +45,8 @@ export async function selectAndMark(page, token, len) {
   await page.ev(`__t.show(${JSON.stringify(token)})`);
   await sleep(80);
   const quote = await page.ev(`__t.select(${JSON.stringify(token)}, ${len})`);
-  await page.wait('__t.root().querySelector(".cbkm-selpop").style.display !== "none"', 2000, '选中后弹出「标记这段」');
-  await page.ev('__t.root().querySelector(".cbkm-selpop").click()');
+  await page.wait('__t.root().querySelector(".cbkm-selpop").style.display !== "none"', 2000, '选中后弹出标记工具条');
+  await page.ev('(__t.root().querySelector(".cbkm-mark") || __t.root().querySelector(".cbkm-selpop")).click()');
   await page.wait('__t.root().querySelector(".cbkm-selpop").style.display === "none"', 2000, '点完后弹窗消失');
   await openPanel(page);
   return quote;
@@ -59,6 +59,15 @@ export async function hoverAndMark(page, token) {
   await page.mouse('mouseMoved', r.x, r.y - 3);
   await sleep(40);
   await page.mouse('mouseMoved', r.x, r.y);
+  // 桌面版的整段操作已移至选文工具条，浏览器扩展仍使用旧入口。
+  if (await page.ev('!!__t.root().querySelector(".cbkm-mark-paragraph")')) {
+    if (await page.ev('!!__t.root().querySelector(".cbkm-hover") || !!__t.root().querySelector(".cbkm-selpop").offsetWidth')) throw Error('鼠标悬停时不应出现操作');
+    await page.ev('__t.select('+JSON.stringify(token)+', 2)');
+    await page.wait('__t.root().querySelector(".cbkm-mark-paragraph").offsetWidth>0',2000);
+    await page.ev('__t.root().querySelector(".cbkm-mark-paragraph").click()');
+    await openPanel(page);
+    return;
+  }
   await page.wait('__t.root().querySelector(".cbkm-hover").style.display !== "none"', 2000, '悬停时出现左侧 🔖');
   const hv = await page.ev('__t.rect(__t.root().querySelector(".cbkm-hover"))');
   await page.ev('__t.root().querySelector(".cbkm-hover").click()');
@@ -100,7 +109,7 @@ export const scenarioBasic = (ctx) => run(ctx, '基础场景（新结构、12 �
   const quote = await selectAndMark(page, '〔A1P2〕', 24);
   await page.wait('__t.items().length === 1', 2000, '面板出现第 1 条');
   const [item1] = await page.ev('__t.items()');
-  check('1.3 选中文字 → 点「标记这段」→ 面板出现条目（所选原文 + 对应的提问）', item1.text.includes(quote.slice(0, 12)) && item1.text.includes('第 2 个问题'), item1.text);
+  check('1.3 选中文字 → 标记选文 → 面板出现条目（所选原文 + 对应的提问）', item1.text.includes(quote.slice(0, 12)) && item1.text.includes('第 2 个问题'), item1.text);
   check('1.4 原文被高亮，左侧出现 1 号角标', (await page.ev('__t.markCount()')) === 1 && (await page.ev('__t.badges()'))[0] === '🔖1', await page.ev('[__t.markCount(), __t.badges()]'));
   check('1.4a 高亮样式确实生效（算出来的背景色是标记黄）', (await page.ev('__t.hlStyle("〔A1P2〕")')) === HL_COLOR, await page.ev('__t.hlStyle("〔A1P2〕")'));
   await page.ev('__t.scroller().scrollTop = 0');
@@ -112,7 +121,7 @@ export const scenarioBasic = (ctx) => run(ctx, '基础场景（新结构、12 �
   await hoverAndMark(page, '〔A3P3〕');
   await page.wait('__t.items().length === 2', 2000, '面板出现第 2 条');
   const items = await page.ev('__t.items()');
-  check('1.5 悬停段落 → 点左侧 🔖 → 整段标记（第 4 轮），按对话顺序排在后面', items[1].text.includes('〔A3P3〕') && items[1].text.includes('第 4 轮回答') && items[0].id === item1.id, items.map((i) => i.text.slice(0, 16)));
+  check('1.5 整段标记（第 4 轮），按对话顺序排在后面', items[1].text.includes('〔A3P3〕') && items[1].text.includes('第 4 轮回答') && items[0].id === item1.id, items.map((i) => i.text.slice(0, 16)));
   await page.mouse('mouseMoved', 5, 5);
   await hoverAndMark(page, '〔A3P3〕');
   check('1.5a 重复标记整段不加深高亮、不新增条目', await page.ev('__t.items().length === 2 && __t.markCount() === 2 && __t.root().querySelector(".cbkm-toast").textContent.includes("已经标记")'));

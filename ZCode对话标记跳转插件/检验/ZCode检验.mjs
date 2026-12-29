@@ -1,3 +1,4 @@
+import {testLauncher} from './悬浮球检验.mjs';
 // 只在临时浏览器资料目录测试，不读取用户的任务或偏好。
 import assert from 'node:assert/strict';
 import path from 'node:path';
@@ -46,8 +47,44 @@ try {
     await finishSession(policy,pref,async()=>{count++;return 'once'});
     assert.equal(count,0);
   };
+  await testLauncher(page,"zcbkmData");
+  await page.wait(host+'?.dataset.conv==="sess_A"');
   await expectSilent();
+  const first = 'document.querySelector("[data-row-id=\\"2\\"] p")';
+  await page.ev(first+'.dispatchEvent(new MouseEvent("mouseover",{bubbles:true}))');
+  assert.ok(await page.ev('!'+query('.cbkm-hover')+' && !'+query('.cbkm-selpop')+'.offsetWidth'));
+  assert.equal(await page.ev('Array.from('+shadow+'.querySelectorAll(".cbkm-selpop button:not(.cbkm-color)"), b=>b.textContent).join("/")'),'标记/写想法/标记这段');
+  const partial=async()=>{
+    await page.ev('(()=>{const t='+first+'.firstChild;getSelection().setBaseAndExtent(t,2,t,4);document.dispatchEvent(new MouseEvent("mouseup",{bubbles:true}))})()');
+    await page.wait(query('.cbkm-selpop')+'.offsetWidth>0');
+  };
+  const marks='JSON.parse(localStorage.zcbkmData||"{}").marks?.sess_A';
+  for(const [button,expected] of [['.cbkm-mark','条原'],['.cbkm-mark-paragraph','第2条原文']]){
+    await partial();
+    const color=button==='.cbkm-mark'?'04':'05';
+    await click('.cbkm-color');
+    await click('.cbkm-swatch[data-color="'+color+'"]');
+    assert.equal(await page.ev('getSelection().toString()'),'条原');
+    await click(button);
+    await page.wait(marks+'?.[0]?.q==='+JSON.stringify(expected),2500);
+    assert.equal(await page.ev(marks+'[0].color'),color);
+    assert.ok(await page.ev('CSS.highlights.get("cbkmMark-'+color+'")?.size===1'));
+    assert.ok(await page.ev(query('.cbkm-editor')+'.hidden'));
+    await open(); await click('.cbkm-del'); await click('.cbkm-launcher');
+    await page.wait('!'+marks+'?.length',2500);
+  }
+  const multi='(()=>{const p='+first+';p.insertAdjacentHTML("afterend","<p>第二段<strong>重点</strong>结尾</p><p>第三段</p>");const q=p.nextElementSibling;getSelection().setBaseAndExtent(q.querySelector("strong").firstChild,1,p.firstChild,2);document.dispatchEvent(new MouseEvent("mouseup",{bubbles:true}))})()';
+  await page.ev(multi);
+  await click('.cbkm-mark-paragraph');
+  await page.wait(marks+'?.[0]?.q==="第2条原文第二段重点结尾"',2500);
+  await open(); await click('.cbkm-del'); await click('.cbkm-launcher');
+  await page.wait('!'+marks+'?.length',2500);
+  await page.ev('(()=>{const p='+first+';p.nextElementSibling.remove();p.nextElementSibling.remove()})()');
+  console.log('通过 悬停无标签、按钮顺序、精确选文、整段及反向跨段标记');
   await select(2);
+  await click('.cbkm-color');
+  assert.deepEqual(await page.ev('Array.from('+shadow+'.querySelectorAll(".cbkm-swatch"),b=>b.dataset.color)'),['01','03','04','05','08','10','12']);
+  await click('.cbkm-swatch[data-color="10"]');
   await click('.cbkm-mark-note');
   await page.wait('!'+query('.cbkm-editor')+'.hidden');
   await page.session.send('Input.insertText',{text:'想法甲'});
@@ -56,7 +93,14 @@ try {
   await open();
   await page.wait(query('.cbkm-item')+'?.textContent.includes("想法甲")',3000);
   assert.ok(!existsSync(file));
-  console.log('通过 标记并写想法、Enter 完成、面板回看、未提前创建文档');
+  assert.equal(await page.ev(query('.cbkm-item')+'.dataset.color'),'10');
+  await click('.cbkm-num');
+  await click('.cbkm-swatch[data-color="12"]');
+  await page.wait(marks+'[0].color==="12" && CSS.highlights.has("cbkmMark-12")',2500);
+  assert.equal(await page.ev(marks+'[0].note'),'想法甲');
+  assert.equal(await page.ev(query('.cbkm-color')+'.dataset.color'),'10');
+  console.log('通过 七色选项、三种操作用色、单条改色保留想法与默认颜色');
+  console.log('通过 写想法自动标记、Enter 完成、面板回看、未提前创建文档');
   await click('.cbkm-settings');
   await click('.cbkm-prefs input[value=always]');
   await page.wait(query('.cbkm-prefs input[value=always]')+'.checked && !'+query('.cbkm-prefs input[value=always]')+'.disabled');
@@ -74,6 +118,8 @@ try {
   await open();
   await page.wait(query('.cbkm-item')+'?.textContent.includes("想法甲")',3000);
   await click('.cbkm-launcher');
+  assert.equal(await page.ev(query('.cbkm-color')+'.dataset.color'),'10');
+  assert.ok(await page.ev('CSS.highlights.has("cbkmMark-12")'));
   await page.ev('document.querySelector("[data-testid=task-item-sess_B]").click()');
   await page.wait(host+'.dataset.conv==="sess_B"');
   await select(2);

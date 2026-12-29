@@ -2,8 +2,7 @@
  * ChatGPT 对话标记跳转 —— content script
  *
  * 用法
- *   1. 在回答里选中一段文字，松开鼠标后点弹出的「🔖 标记这段」；
- *      或把鼠标悬停在某个段落上，点左侧出现的 🔖（标记整个段落）。
+ *   1. 选中文字后点「标记」「写想法」或「标记这段」，分别标记选文、给选文写想法或标记整段。
  *   2. 点右侧的 🔖 按钮打开面板，点任一条目 → 直接跳回那段原文并高亮。
  *
  * 实现要点
@@ -33,11 +32,28 @@
   const WEB_MSG_SEL = 'article[data-turn], [data-message-author-role]';
   const DESK_ROW_SEL = '[data-history-message-id]';
   // 原文高亮的样式（::highlight 规则必须挂在文档级样式表上，这里用构造式样式表挂上去）
-  const HL_CSS = `
-::highlight(${HL_MARK}) { background-color: rgba(250, 204, 21, 0.45); }
-::highlight(${HL_FLASH}) { background-color: #f59e0b; color: #111827; }
-::highlight(${HL_FLASH_SOFT}) { background-color: rgba(245, 158, 11, 0.65); }
-`;
+  // 颜色只保存稳定的编号。旧版没有颜色字段，按原版黄显示。
+  const COLORS = [
+    ['01', '原版黄', '#FACC15', 0.45],
+    ['03', '浅草绿', '#81D65A', 0.36],
+    ['04', '薄荷绿', '#34D399', 0.31],
+    ['05', '浅珊瑚红', '#FF5C5C', 0.32],
+    ['08', '浅天蓝', '#44ADFF', 0.32],
+    ['10', '薰衣草紫', '#A179FB', 0.33],
+    ['12', '蓝灰色', '#8DA1BD', 0.35],
+  ].map(([id, label, hex, alpha]) => {
+    const rgb = hex.slice(1).match(/../g).map(part => parseInt(part, 16)).join(', ');
+    const suffix = id === '01' ? '' : '-' + id;
+    return {id, label, hex, rgb, alpha, mark: HL_MARK + suffix,
+      flash: HL_FLASH + suffix, soft: HL_FLASH_SOFT + suffix};
+  });
+  const colorOf = id => COLORS.find(c => c.id === id) || COLORS[0];
+  const currentColor = () => colorOf(S.data.settings.markColor);
+  const HL_CSS = COLORS.map(c =>
+    '::highlight(' + c.mark + ') { background-color: rgba(' + c.rgb + ', ' + c.alpha + '); }' +
+    '::highlight(' + c.flash + ') { background-color: ' + c.hex + '; color:#111827; }' +
+    '::highlight(' + c.soft + ') { background-color: rgba(' + c.rgb + ', 0.65); }'
+  ).join('\n');
 
   // ===== 小工具 =====
   const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
@@ -62,7 +78,6 @@
     resolved: new Map(),              // 标记 id → { range, el }（当前已渲染出来的高亮）
     elCache: new WeakMap(),           // 消息元素 → Map(标记 id → Range)
     badges: new Map(),                // 标记 id → 页面上的序号角标
-    hoverBlock: null,
     selTarget: null,
     locating: false,
     rev: 0,          // 本地改动计数；和 savedRev 不一致说明还有改动没存盘
@@ -74,7 +89,7 @@
     const opts = typeof options === 'boolean' ? {capture: options} : options;
     target.addEventListener(type, handler, {...opts, signal: lifetime.signal});
   }
-  let saveTimer = 0, moTimer = 0, scrollT = 0, flashT1 = 0, flashT2 = 0, toastT = 0, hoverHideT = 0;
+  let saveTimer = 0, moTimer = 0, scrollT = 0, flashT1 = 0, flashT2 = 0, toastT = 0;
   let scrollerCache = null;
 
   // ===== 桌面应用本地存储 =====
@@ -112,7 +127,7 @@
   function reportChanges(marks) {
     if (!exitPolicy || typeof window.cbkmEdited !== 'function') return;
     const before = safeParse(localStorage.getItem(UNDO_KEY));
-    const entries = groups => Object.values(groups || {}).flat().map(m => [m.id, m.note || ''])
+    const entries = groups => Object.values(groups || {}).flat().map(m => [m.id, m.note || '', colorOf(m.color).id])
       .sort(([a], [b]) => a < b ? -1 : a > b ? 1 : 0);
     const current = entries(marks);
     const changed = current.length > 0 && before?.id === exitPolicy.id &&
@@ -639,7 +654,7 @@
         }
       }
       if (!S.loaded || currentConvId() !== conv) return false;
-      flash(range || fallback || wholeRange(m.el));
+      flash(range || fallback || wholeRange(m.el), mk.color);
       toast(range ? '已定位到标记的原文' : '已跳到原文原来的位置（原文有改动，未能精确高亮）');
       ui.host.dataset.located = mk.id;
       return true;
@@ -660,19 +675,23 @@
     const s = clamp(mk.s, 0, text.length - 1);
     return offsetsToRange(el, s, Math.min(s + 1, text.length));
   }
-  let flashRange = null;
-  function flash(range) {
-    flashRange = range;
+  function clearFlash() {
+    clearTimeout(flashT1);
+    clearTimeout(flashT2);
+    for (const c of COLORS) { HL?.delete(c.flash); HL?.delete(c.soft); }
+  }
+  function flash(range, id) {
     if (!HL || !HAS_HIGHLIGHT) return;
-    HL.set(HL_FLASH, new Highlight(range));
-    HL.delete(HL_FLASH_SOFT);
-    clearTimeout(flashT1); clearTimeout(flashT2);
+    clearFlash();
+    const c = colorOf(id);
+    const highlight = new Highlight(range);
+    highlight.priority = 1;
+    HL.set(c.flash, highlight);
     flashT1 = setTimeout(() => {
-      if (!HL.has(HL_FLASH)) return;
-      HL.delete(HL_FLASH);
-      if (flashRange && flashRange.startContainer.isConnected) HL.set(HL_FLASH_SOFT, new Highlight(flashRange));
+      HL.delete(c.flash);
+      if (range.startContainer.isConnected) HL.set(c.soft, highlight);
     }, 700);
-    flashT2 = setTimeout(() => HL.delete(HL_FLASH_SOFT), 2200);
+    flashT2 = setTimeout(() => HL.delete(c.soft), 2200);
   }
 
   // ===== 高亮刷新 =====
@@ -686,11 +705,19 @@
         const m = idx.get(mk.mid);
         if (!m || isStreamed(m.el)) continue;
         const range = resolveMarkOn(m.el, mk);
-        if (range) live.set(mk.id, { range, el: m.el });
+        if (range) live.set(mk.id, { range, el: m.el, color: colorOf(mk.color) });
       }
     }
     S.resolved = live;
-    if (HL && HAS_HIGHLIGHT) HL.set(HL_MARK, new Highlight(...[...live.values()].map((x) => x.range)));
+    if (HL && HAS_HIGHLIGHT) {
+      const ranges = new Map(COLORS.map(c => [c, []]));
+      for (const info of live.values()) ranges.get(info.color).push(info.range);
+      for (const [c, group] of ranges) {
+        if (group.length) HL.set(c.mark, new Highlight(...group));
+        else HL.delete(c.mark);
+      }
+    }
+    syncColorButton();
     renderBadges();
     updateLauncher();
     applyTheme();
@@ -734,7 +761,7 @@
     const quote = text.slice(s, e);
     const sc = getScroller();
     const frac = sc && sc.scrollHeight > sc.clientHeight ? sc.scrollTop / (sc.scrollHeight - sc.clientHeight) : 0;
-    const mk = { id: uid(), mid: msg.id, role: msg.role, s, e, q: quote, pre: text.slice(Math.max(0, s - 30), s), t: Date.now(), frac: Math.round(frac * 1000) / 1000, ask: askFor(msg) };
+    const mk = { id: uid(), color: currentColor().id, mid: msg.id, role: msg.role, s, e, q: quote, pre: text.slice(Math.max(0, s - 30), s), t: Date.now(), frac: Math.round(frac * 1000) / 1000, ask: askFor(msg) };
     if (!saveBeforeEdit()) return;
     list.push(mk);
     rememberRoute();
@@ -878,14 +905,18 @@
 
   // ===== 界面 =====
   const UI_CSS = `
-:host{all:initial;--bg:#fff;--fg:#1f2937;--muted:#6b7280;--line:#e5e7eb;--hover:#f3f4f6;--danger:#dc2626;--chip:#fde68a;--chipfg:#783508;--shadow:0 6px 24px rgba(0,0,0,.18)}
+:host{all:initial;position:relative;z-index:2147483600;--bg:#fff;--fg:#1f2937;--muted:#6b7280;--line:#e5e7eb;--hover:#f3f4f6;--danger:#dc2626;--chip:#fde68a;--chipfg:#783508;--shadow:0 6px 24px rgba(0,0,0,.18)}
 :host([data-theme="dark"]){--bg:#1f1f1f;--fg:#f3f4f6;--muted:#9ca3af;--line:#374151;--hover:#2d2d2d;--danger:#f87171;--chip:#b45309;--chipfg:#fef3c7;--shadow:0 6px 24px rgba(0,0,0,.5)}
 *,*::before,*::after{box-sizing:border-box;font-family:-apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC","Microsoft YaHei",system-ui,sans-serif}
 button{font:inherit;color:inherit;cursor:pointer;background:none;border:0;padding:0}
-.cbkm-launcher{position:fixed;right:14px;top:50%;transform:translateY(-50%);width:44px;height:44px;border-radius:22px;border:1px solid var(--line);background:var(--bg);color:var(--fg);box-shadow:var(--shadow);font-size:20px;display:flex;align-items:center;justify-content:center;z-index:2}
+.cbkm-launcher{position:fixed;touch-action:none;user-select:none;-webkit-app-region:no-drag;cursor:grab;opacity:1;transition:opacity 100ms ease;width:44px;height:44px;border-radius:22px;border:1px solid var(--line);background:var(--bg);color:var(--fg);box-shadow:var(--shadow);font-size:20px;display:flex;align-items:center;justify-content:center;z-index:2}
 .cbkm-launcher:hover{background:var(--hover)}
+:host([data-panel=closed]) .cbkm-launcher[data-idle=true]:not(:hover):not(:focus-visible){opacity:.30;transition-duration:650ms}
+.cbkm-launcher[data-dragging=true]{cursor:grabbing;z-index:7}
+.cbkm-launcher .cbkm-count{pointer-events:none}
+@media(prefers-reduced-motion:reduce){.cbkm-launcher{transition:none}}
 .cbkm-count{position:absolute;top:-5px;right:-5px;min-width:18px;height:18px;padding:0 5px;border-radius:9px;background:var(--danger);color:#fff;font-size:11px;line-height:18px;text-align:center;font-weight:600}
-.cbkm-panel{position:fixed;right:66px;top:50%;transform:translateY(-50%);width:340px;max-height:72vh;background:var(--bg);color:var(--fg);border:1px solid var(--line);border-radius:14px;box-shadow:var(--shadow);display:none;flex-direction:column;overflow:hidden;z-index:2}
+.cbkm-panel{position:fixed;-webkit-app-region:no-drag;background:var(--bg);color:var(--fg);border:1px solid var(--line);border-radius:14px;box-shadow:var(--shadow);display:none;flex-direction:column;overflow:auto;z-index:2}
 :host([data-panel="open"]) .cbkm-panel{display:flex}
 .cbkm-head{flex:0 0 auto;display:flex;align-items:center;justify-content:space-between;padding:10px 10px 8px 14px;border-bottom:1px solid var(--line)}
 .cbkm-title{font-size:14px;font-weight:600;display:flex;align-items:center;gap:6px}
@@ -911,16 +942,31 @@ button{font:inherit;color:inherit;cursor:pointer;background:none;border:0;paddin
 .cbkm-del:hover{color:var(--danger);background:rgba(220,38,38,.12)}
 .cbkm-empty{padding:18px 14px;font-size:13px;color:var(--muted);line-height:1.6;white-space:pre-line}
 .cbkm-foot{flex:0 0 auto;padding:8px 14px 11px;border-top:1px solid var(--line);font-size:11px;line-height:1.5;color:var(--muted)}
-.cbkm-selpop{position:fixed;z-index:3;padding:3px;border-radius:10px;background:#171717;color:#fff;font-size:13px;box-shadow:var(--shadow);display:none;align-items:center;white-space:nowrap;gap:3px}
-.cbkm-selpop button{padding:0 10px;height:30px;border-radius:7px}
-.cbkm-selpop button:hover,.cbkm-selpop button:focus-visible{background:#393939}
-.cbkm-selpop span{width:1px;height:15px;background:#ffffff45}
-.cbkm-mark-note::before{content:'✎';font-size:15px;margin-right:5px;color:#fde68a}
-.cbkm-hover{position:fixed;z-index:3;width:24px;height:24px;border:1px solid var(--line);border-radius:6px;background:var(--bg);color:var(--fg);box-shadow:var(--shadow);display:none;align-items:center;justify-content:center;font-size:13px;opacity:.9}
-.cbkm-hover:hover{opacity:1;background:var(--chip)}
+.cbkm-selpop{position:fixed;z-index:3;padding:3px 5px;border-radius:20px;background:var(--bg);border:1px solid var(--line);color:var(--fg);font-size:13px;box-shadow:var(--shadow);display:none;align-items:center;white-space:nowrap;gap:3px}
+.cbkm-selpop button{padding:0 11px;height:30px;border-radius:16px;font-weight:500}
+.cbkm-selpop button:hover,.cbkm-selpop button:focus-visible{background:var(--hover)}
+.cbkm-selpop span{width:1px;height:14px;background:var(--line)}
+.cbkm-selpop .cbkm-color{display:flex;align-items:center;justify-content:center;gap:7px;padding:0 10px 0 8px}
+.cbkm-color::before,.cbkm-swatch::before{content:"";background:var(--ink);border-radius:50%;box-shadow:inset 0 0 0 1px #00000012;width:16px;height:16px}
+.cbkm-color::after{content:"";width:5px;height:5px;transform:translateY(-2px) rotate(45deg);border:solid var(--muted);border-width:0 1.5px 1.5px 0}
+.cbkm-color[aria-expanded=true]{background:var(--hover)}
+.cbkm-color[aria-expanded=true]::after{transform:translateY(1px) rotate(225deg)}
+.cbkm-palette{position:fixed;display:flex;align-items:center;gap:2px;z-index:8;border-radius:24px;background:var(--bg);color:var(--fg);border:1px solid var(--line);padding:6px 8px;box-shadow:var(--shadow);pointer-events:auto;-webkit-app-region:no-drag}
+.cbkm-palette[hidden]{display:none}
+.cbkm-swatch{position:relative;display:grid;place-items:center;width:29px;height:29px;border-radius:50%}
+.cbkm-swatch::before{width:21px;height:21px}
+.cbkm-swatch:hover::before,.cbkm-swatch:focus-visible::before{transform:scale(1.12)}
+.cbkm-swatch[aria-pressed=true]{box-shadow:inset 0 0 0 1.5px color-mix(in srgb,var(--ink) 72%,var(--fg))}
+.cbkm-swatch[aria-pressed=true]::after{content:"";position:absolute;border:solid #172033;border-width:0 2px 2px 0;width:6px;height:11px;transform:translateY(-1px) rotate(45deg)}
+.cbkm-item[data-color],.cbkm-badge[data-color],.cbkm-editor[data-color]{--chip:color-mix(in srgb,var(--ink) 44%,white);--chipfg:#192436}
+:host([data-theme=dark]) :is(.cbkm-item,.cbkm-badge,.cbkm-editor)[data-color]{--chip:color-mix(in srgb,var(--ink) 40%,#1b1d21);--chipfg:#fff}
+.cbkm-num{box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--ink) 50%,transparent)}
+.cbkm-num:hover,.cbkm-num:focus-visible,.cbkm-num[aria-expanded=true]{outline:2px solid var(--ink);outline-offset:2px}
+.cbkm-item[data-color] .cbkm-note.filled{border-left-color:var(--ink);background:color-mix(in srgb,var(--ink) 13%,transparent)}
+.cbkm-editor[data-color] .cbkm-context{border-left-color:var(--ink)}
 .cbkm-badge{position:fixed;z-index:1;height:20px;padding:0 6px;border-radius:10px;background:var(--chip);color:var(--chipfg);font-size:12px;font-weight:600;display:none;align-items:center;box-shadow:0 1px 3px rgba(0,0,0,.25)}
 .cbkm-toast{position:fixed;left:50%;top:64px;transform:translateX(-50%);z-index:4;max-width:70vw;padding:8px 14px;border-radius:10px;background:rgba(17,17,17,.92);color:#fff;font-size:13px;display:none;box-shadow:var(--shadow)}
-.cbkm-panel{width:min(384px,calc(100vw - 74px));max-height:78vh}
+.cbkm-panel{width:min(384px,calc(100vw - 16px));max-height:78vh}
 .cbkm-head{flex-wrap:wrap;gap:6px}
 .cbkm-settings[aria-expanded=true]{background:var(--hover);color:var(--fg)}
 .cbkm-prefs{padding:12px 14px;border-bottom:1px solid var(--line);font-size:13px;line-height:1.5}
@@ -963,6 +1009,203 @@ button{font:inherit;color:inherit;cursor:pointer;background:none;border:0;paddin
     const t = dark ? 'dark' : 'light';
     if (ui.host.dataset.theme !== t) ui.host.dataset.theme = t;
   }
+  function tint(element, color) {
+    if (element.dataset.color === color.id) return;
+    element.dataset.color = color.id;
+    element.style.setProperty('--ink', color.hex);
+  }
+  function syncColorButton() {
+    const c = currentColor();
+    tint(ui.color, c);
+    ui.color.title = '标记颜色 · ' + c.label;
+    ui.color.setAttribute('aria-label', ui.color.title);
+  }
+  function closePalette() {
+    ui.palette.hidden = true;
+    ui.anchor?.setAttribute('aria-expanded', 'false');
+    ui.anchor = null;
+    ui.colorTarget = null;
+  }
+  function togglePalette(anchor, target = null) {
+    const wasOpen = ui.anchor === anchor;
+    closePalette();
+    if (wasOpen) return;
+    ui.anchor = anchor;
+    ui.colorTarget = target;
+    anchor.setAttribute('aria-expanded', 'true');
+    const color = target ? colorOf(target.color) : currentColor();
+    const menu = ui.palette;
+    menu.setAttribute('aria-label', target ? '修改此条标记的颜色' : '选择标记颜色');
+    for (const option of menu.children) option.setAttribute('aria-pressed', String(option.dataset.color === color.id));
+    menu.hidden = false;
+    const rect = anchor.getBoundingClientRect();
+    const side = target ? rect.left - 6 : rect.right - menu.offsetWidth;
+    const below = rect.bottom + 10, above = rect.top - menu.offsetHeight - 10;
+    const up = !target && ui.selPop.dataset.above === 'true';
+    const top = above >= 8 && (up || below + menu.offsetHeight > innerHeight - 8) ? above : below;
+    menu.style.left = clamp(side, 6, Math.max(6, innerWidth - menu.offsetWidth - 6)) + 'px';
+    menu.style.top = clamp(top, 6, Math.max(6, innerHeight - menu.offsetHeight - 6)) + 'px';
+  }
+  function setMarkColor(conv, mk, color) {
+    if (colorOf(mk.color) === color || !saveBeforeEdit()) return;
+    const key = markKey(mk);
+    for (const entry of marksOf(conv)) {
+      if (markKey(entry) === key) entry.color = color.id;
+    }
+    clearFlash();
+    saveEdit();
+    refreshHighlights();
+  }
+  function buildPalette() {
+    const menu = ui.palette = h('div', 'cbkm-palette');
+    menu.hidden = true;
+    menu.setAttribute('role', 'group');
+    menu.addEventListener('mousedown', e => e.preventDefault());
+    for (const c of COLORS) {
+      const option = h('button', 'cbkm-swatch');
+      tint(option, c);
+      option.title = c.label;
+      option.setAttribute('aria-label', c.label);
+      option.addEventListener('click', () => {
+        const target = ui.colorTarget;
+        closePalette();
+        if (target) {
+          const mk = marksOf(target.conv).find(m => m.id === target.id);
+          if (mk) setMarkColor(target.conv, mk, c);
+        } else {
+          S.data.settings.markColor = c.id;
+          syncColorButton();
+          scheduleSave();
+          saveNow();
+        }
+      });
+      menu.appendChild(option);
+    }
+    ui.shadow.appendChild(menu);
+    ui.color = h('button', 'cbkm-color');
+    ui.color.setAttribute('aria-expanded', 'false');
+    ui.color.addEventListener('click', () => togglePalette(ui.color));
+    ui.selPop.append(h('span'), ui.color);
+    ui.list.addEventListener('scroll', closePalette, {passive:true});
+    listen(window, 'pointerdown', e => {
+      const path = e.composedPath();
+      if (path.includes(menu)) return;
+      if (!path.includes(ui.anchor)) closePalette();
+      if (!path.includes(ui.selPop) && path.includes(ui.host)) hideSelPop();
+    }, true);
+  }
+  // 悬浮球位置属于界面偏好，独立于标记的保存和撤销。
+  function setupLauncher() {
+    const ball = ui.launcher, panel = ui.panel;
+    const key = DATA_KEY + '.launcher';
+    const idleMs = 60000;
+    let position = null, drag = null, suppressClick = false, timer;
+    try {
+      const saved = safeParse(localStorage.getItem(key));
+      if (Number.isFinite(saved?.x) && Number.isFinite(saved?.y)) position = saved;
+    } catch { /* 本地存储不可用时仍可在当前窗口拖动 */ }
+
+    function wake() {
+      clearTimeout(timer);
+      delete ball.dataset.idle;
+      if (S.panelOpen || drag) return;
+      timer = setTimeout(() => { ball.dataset.idle = 'true'; }, idleMs);
+    }
+    function bounds() {
+      const w = document.documentElement.clientWidth, h = document.documentElement.clientHeight;
+      const dx = Math.max(0, w - ball.offsetWidth), dy = Math.max(0, h - ball.offsetHeight);
+      const x = Math.min(8, dx / 2), y = Math.min(8, dy / 2);
+      return {x, y, width:dx - 2*x, height:dy - 2*y};
+    }
+    function placePanel() {
+      if (!S.panelOpen || !panel.isConnected) return;
+      const rect = ball.getBoundingClientRect();
+      const w = document.documentElement.clientWidth, h = document.documentElement.clientHeight;
+      const pad = 8, gap = 10;
+      panel.style.maxWidth = Math.max(0, w - 2*pad) + 'px';
+      const pw = panel.offsetWidth;
+      const left = rect.left - gap - pw, right = rect.right + gap;
+      const beside = left >= pad || right + pw <= w - pad;
+      const above = rect.top - gap - pad, below = h - rect.bottom - gap - pad;
+      // 窄窗口中，侧面放不下时，优先在上下空间较多的一侧展开。
+      const limit = beside ? '' : Math.min(h * 0.78, Math.max(0, above, below)) + 'px';
+      if (panel.style.maxHeight !== limit) panel.style.maxHeight = limit;
+      const ph = panel.offsetHeight;
+      const x = beside ? (left >= pad ? left : right) : (rect.left + rect.right - pw) / 2;
+      const y = beside ? (rect.top + rect.bottom - ph) / 2 :
+        (below >= above ? rect.bottom + gap : rect.top - gap - ph);
+      panel.style.left = clamp(x, pad, Math.max(pad, w - pw - pad)) + 'px';
+      panel.style.top = clamp(y, pad, Math.max(pad, h - ph - pad)) + 'px';
+    }
+    function layout() {
+      const b = bounds();
+      const x = position ? b.width * clamp(position.x, 0, 1) : Math.max(0, b.width - 6);
+      const y = position ? b.height * clamp(position.y, 0, 1) : b.height / 2;
+      ball.style.left = Math.round(b.x + x) + 'px';
+      ball.style.top = Math.round(b.y + y) + 'px';
+      placePanel();
+    }
+    function move(e) {
+      if (!drag || e.pointerId !== drag.id) return;
+      const dx = e.clientX - drag.x, dy = e.clientY - drag.y;
+      if (!drag.moved && Math.hypot(dx, dy) < 5) return;
+      if (!drag.moved) {
+        drag.moved = true;
+        ball.dataset.dragging = 'true';
+        closePalette();
+        hideSelPop();
+      }
+      const b = bounds();
+      position = {
+        x: b.width ? clamp((drag.left + dx - b.x) / b.width, 0, 1) : 0.5,
+        y: b.height ? clamp((drag.top + dy - b.y) / b.height, 0, 1) : 0.5
+      };
+      layout();
+    }
+    function finish(e) {
+      if (!drag || (e.pointerId != null && e.pointerId !== drag.id)) return;
+      if (e.type === 'pointerup') move(e);
+      const {id, moved} = drag;
+      drag = null;
+      suppressClick = moved;
+      delete ball.dataset.dragging;
+      if (ball.hasPointerCapture(id)) ball.releasePointerCapture(id);
+      if (moved) {
+        try { localStorage.setItem(key, JSON.stringify(position)); }
+        catch { toast('未能记住悬浮球位置，本窗口仍可使用'); }
+      }
+      wake();
+    }
+    listen(ball, 'pointerdown', e => {
+      if (drag || !e.isPrimary || e.button !== 0) return;
+      e.preventDefault();
+      const rect = ball.getBoundingClientRect();
+      suppressClick = false;
+      drag = {id:e.pointerId, x:e.clientX, y:e.clientY, left:rect.left, top:rect.top, moved:false};
+      ball.setPointerCapture(e.pointerId);
+      wake();
+    });
+    listen(ball, 'pointermove', e => drag ? move(e) : wake());
+    for (const type of ['pointerup','pointercancel','lostpointercapture']) listen(ball, type, finish);
+    listen(window, 'blur', finish);
+    for (const type of ['pointerenter','pointerleave','focus','blur']) listen(ball, type, wake);
+    listen(ball, 'click', e => {
+      if (suppressClick && e.detail) { suppressClick = false; e.stopPropagation(); return; }
+      setPanel(!S.panelOpen);
+    });
+    listen(window, 'resize', layout);
+    const observer = new ResizeObserver(placePanel);
+    observer.observe(panel);
+    lifetime.signal.addEventListener('abort', () => { clearTimeout(timer); observer.disconnect(); }, {once:true});
+    ui.placePanel = placePanel;
+    ui.panelChanged = () => {
+      ball.setAttribute('aria-expanded', String(S.panelOpen));
+      wake();
+      placePanel();
+    };
+    layout();
+    wake();
+  }
   function buildUi() {
     // 原文高亮的样式挂在文档上。用构造式样式表，不受页面内容安全策略限制（网页版和桌面版通用）
     try {
@@ -973,7 +1216,7 @@ button{font:inherit;color:inherit;cursor:pointer;background:none;border:0;paddin
     } catch (e) { console.warn('[对话标记] 高亮样式没能挂上', e); }
     const host = h('div');
     host.id = HOST_ID;
-    host.dataset.version = '3.0.0';
+    host.dataset.version = '3.2.1';
     const shadow = host.attachShadow({ mode: 'open' });
     try {
       const sheet = new CSSStyleSheet();
@@ -987,9 +1230,9 @@ button{font:inherit;color:inherit;cursor:pointer;background:none;border:0;paddin
     ui.host = host; ui.shadow = shadow;
 
     ui.launcher = h('button', 'cbkm-launcher', '🔖');
-    ui.launcher.title = '对话标记：点这里查看并跳转';
+    ui.launcher.title = '单击查看标记，按住拖动悬浮球';
+    ui.launcher.setAttribute('aria-label', '对话标记');
     ui.launcher.appendChild(ui.count = h('span', 'cbkm-count', '0'));
-    ui.launcher.addEventListener('click', () => setPanel(!S.panelOpen));
     shadow.appendChild(ui.launcher);
 
     ui.panel = h('div', 'cbkm-panel');
@@ -1058,40 +1301,36 @@ button{font:inherit;color:inherit;cursor:pointer;background:none;border:0;paddin
 
     ui.selPop = h('div', 'cbkm-selpop');
     ui.selPop.setAttribute('role', 'group');
-    ui.selPop.setAttribute('aria-label', '标记选中的文字');
-    const mark = h('button', 'cbkm-mark', '🔖 标记这段');
-    const withNote = h('button', 'cbkm-mark-note', '标记并写想法');
-    mark.title = '只标记，不打开想法框';
-    withNote.title = '标记这段并写想法';
-    ui.selPop.append(mark, h('span'), withNote);
-    ui.selPop.addEventListener('mousedown', (e) => e.preventDefault());
-    ui.selPop.addEventListener('click', (e) => {
-      if (e.target !== mark && e.target !== withNote && e.isTrusted) return;
-      const t = S.selTarget; hideSelPop();
-      if (t) markRange(t.msg, t.range, e.target === withNote);
+    ui.selPop.setAttribute('aria-label', '选文操作');
+    const mark = h('button', 'cbkm-mark', '标记');
+    const withNote = h('button', 'cbkm-mark-note', '写想法');
+    const paragraph = h('button', 'cbkm-mark-paragraph', '标记这段');
+    mark.title = '只标记选中的文字';
+    withNote.title = '标记选中的文字并写想法';
+    paragraph.title = '标记选中文字所在的完整段落';
+    ui.selPop.append(mark, h('span'), withNote, h('span'), paragraph);
+    ui.selPop.addEventListener('mousedown', e => e.preventDefault());
+    ui.selPop.addEventListener('click', e => {
+      if (![mark, withNote, paragraph].includes(e.target)) return;
+      const selection = S.selTarget;
+      hideSelPop();
+      if (!selection) return;
+      const {msg, range} = selection;
+      if (range.collapsed || !msg.el.contains(range.commonAncestorContainer) ||
+          isStreamed(msg.el) || messageFromNode(range.startContainer)?.id !== msg.id) return;
+      const target = e.target === paragraph ? paragraphRange(range, msg.el) : range;
+      if (target) markRange(msg, target, e.target === withNote);
+      else toast('没有找到段落，请重新选中文字');
     });
     shadow.appendChild(ui.selPop);
-
-    ui.hoverBtn = h('button', 'cbkm-hover', '🔖');
-    ui.hoverBtn.title = '标记这个段落';
-    ui.hoverBtn.addEventListener('mousedown', (e) => e.preventDefault());
-    ui.hoverBtn.addEventListener('click', () => {
-      const block = S.hoverBlock; hideHover();
-      if (!block) return;
-      const msg = messageFromNode(block);
-      if (!msg) return;
-      const target = block.tagName === 'PRE' ? (block.querySelector('code') || block) : (block.querySelector('pre code') || block);
-      const r = document.createRange();
-      r.selectNodeContents(target);
-      markRange(msg, r, false);
-    });
-    shadow.appendChild(ui.hoverBtn);
+    buildPalette();
     buildEditor();
 
     ui.toast = h('div', 'cbkm-toast');
     shadow.appendChild(ui.toast);
 
     (document.body || document.documentElement).appendChild(host);
+    setupLauncher();
   }
   function buildSettings() {
     ui.prefs = h('div', 'cbkm-prefs');
@@ -1127,6 +1366,7 @@ button{font:inherit;color:inherit;cursor:pointer;background:none;border:0;paddin
       ui.prefs.hidden = !ui.prefs.hidden;
       ui.settings.setAttribute('aria-expanded', String(!ui.prefs.hidden));
       if (!ui.prefs.hidden && !ui.change) readExitSetting();
+      ui.placePanel();
     });
     return ui.prefs;
   }
@@ -1181,9 +1421,10 @@ button{font:inherit;color:inherit;cursor:pointer;background:none;border:0;paddin
     cancelJump();
     ui.observer?.disconnect();
     clearInterval(ui.poll);
-    for (const timer of [saveTimer, moTimer, scrollT, flashT1, flashT2, toastT, hoverHideT,
+    for (const timer of [saveTimer, moTimer, scrollT, flashT1, flashT2, toastT,
       ui.clearTimer, ui.editing?.timer, ui.quitTimeout, ui.pendingExport?.timer, ui.change?.timer]) clearTimeout(timer);
-    for (const key of [HL_MARK, HL_FLASH, HL_FLASH_SOFT]) HL?.delete(key);
+    clearFlash();
+    for (const c of COLORS) HL?.delete(c.mark);
     if (ui.highlightSheet) document.adoptedStyleSheets = document.adoptedStyleSheets.filter(s => s !== ui.highlightSheet);
     delete ui.host.cbkmExit;
     ui.host.remove();
@@ -1235,7 +1476,7 @@ button{font:inherit;color:inherit;cursor:pointer;background:none;border:0;paddin
     // 捕获阶段处理，侧栏和编辑器即使拦截冒泡也能收起面板。原点击仍交给 ChatGPT。
     listen(window, 'pointerdown', e => {
       const path = e.composedPath();
-      if (path.includes(editor)) return;
+      if (path.includes(editor) || path.includes(ui.palette)) return;
       if (S.panelOpen && !path.includes(ui.panel) && !path.includes(ui.launcher)) setPanel(false);
       else if (ui.editing) closeEditor();
     }, true);
@@ -1254,15 +1495,14 @@ button{font:inherit;color:inherit;cursor:pointer;background:none;border:0;paddin
     const mk = addMark(msg, range);
     if (!mk) return;
     window.getSelection()?.removeAllRanges();
-    hideHover();
     if (writeNote) {
       setPanel(false);
       openEditor(S.conv, mk, rect);
     }
   }
   function openEditor(conv, mk, rect) {
-    hideHover();
     hideSelPop();
+    tint(ui.editor, colorOf(mk.color));
     ui.editing = { conv, id: mk.id };
     ui.context.textContent = snippet(mk.q);
     ui.input.value = mk.note || '';
@@ -1271,7 +1511,8 @@ button{font:inherit;color:inherit;cursor:pointer;background:none;border:0;paddin
     delete ui.status.dataset.error;
     ui.editor.hidden = false;
     const w = ui.editor.offsetWidth, ht = ui.editor.offsetHeight;
-    const x = rect.left > w + 18 && S.panelOpen ? rect.left - w - 10 : rect.left;
+    const panel = ui.panel.getBoundingClientRect();
+    const x = !S.panelOpen ? rect.left : panel.left >= w + 18 ? panel.left - w - 10 : panel.right + 10;
     const y = S.panelOpen ? rect.top : rect.bottom + ht + 16 < innerHeight ? rect.bottom + 8 : rect.top - ht - 8;
     ui.editor.style.left = clamp(x, 8, Math.max(8, innerWidth - w - 8)) + 'px';
     ui.editor.style.top = clamp(y, 8, Math.max(8, innerHeight - ht - 8)) + 'px';
@@ -1370,12 +1611,14 @@ button{font:inherit;color:inherit;cursor:pointer;background:none;border:0;paddin
     toast(results[status] || '保存失败，请检查文件权限和可用空间后重试');
   }
   function setPanel(open) {
+    closePalette();
     closeEditor();
     ui.prefs.hidden = true;
     ui.settings.setAttribute('aria-expanded', 'false');
     S.panelOpen = open;
     ui.host.dataset.panel = open ? 'open' : 'closed';
     if (open) renderPanel();
+    ui.panelChanged();
   }
   function snippet(q) {
     const s = q.replace(/\s+/g, ' ').trim();
@@ -1416,17 +1659,18 @@ button{font:inherit;color:inherit;cursor:pointer;background:none;border:0;paddin
     ui.scope.textContent = (S.all ? '全部对话' : '当前对话') + ' · ' + total + ' 条标记';
     ui.export.disabled = !total || !!ui.pendingExport;
     ui.hlBtn.textContent = '高亮：' + (S.showHighlight ? '开' : '关');
+    if (ui.colorTarget) closePalette();
     ui.list.textContent = '';
     ui.clearBtn.textContent = S.all ? '全部清空' : '清空';
     delete ui.clearBtn.dataset.warn;
     if (!total) {
-      ui.list.appendChild(h('div', 'cbkm-empty', '还没有标记。\n选中回答里看不懂的那段文字，松开鼠标后点「🔖 标记这段」。'));
-      return;
+      ui.list.appendChild(h('div', 'cbkm-empty', '还没有标记。\n选中文字后点「标记」或「写想法」。想保留整段时，点「标记这段」。'));
     }
     for (const { conv, marks } of groups) {
       if (S.all) ui.list.appendChild(h('div', 'cbkm-group', groupName(conv)));
       appendItems(conv, marks, present);
     }
+    ui.placePanel();
   }
   function appendItems(conv, marks, present) {
     for (let i = 0; i < marks.length; i++) {
@@ -1434,7 +1678,13 @@ button{font:inherit;color:inherit;cursor:pointer;background:none;border:0;paddin
       const item = h('div', 'cbkm-item');
       item.dataset.id = mk.id;
       item.dataset.conv = conv;
-      item.appendChild(h('span', 'cbkm-num', String(i + 1)));
+      const color = colorOf(mk.color);
+      tint(item, color);
+      const number = h('button', 'cbkm-num', String(i + 1));
+      number.title = color.label + ' · 点击更改颜色';
+      number.setAttribute('aria-label', '修改第 ' + (i+1) + ' 条标记颜色，当前为' + color.label);
+      number.setAttribute('aria-expanded', 'false');
+      item.appendChild(number);
       const body = h('div', 'cbkm-body');
       // 消息在页面里、却对不上原文 → 标「原文有改动」；消息没渲染出来（长对话）不算
       const orphan = conv === S.conv && present.has(mk.mid) && !S.resolved.has(mk.id) && S.showHighlight;
@@ -1458,7 +1708,7 @@ button{font:inherit;color:inherit;cursor:pointer;background:none;border:0;paddin
   function panelSig(present) {
     present = present || new Set(getMessages().map((m) => m.id));
     return JSON.stringify([S.conv, S.all, S.showHighlight, panelGroups().map((conv) =>
-      [conv, groupName(conv), marksOf(conv).map((mk) => [mk.id, mk.note, conv === S.conv &&
+      [conv, groupName(conv), marksOf(conv).map((mk) => [mk.id, mk.note, mk.color, conv === S.conv &&
         (S.resolved.has(mk.id) ? 'r' : present.has(mk.mid) ? 'x' : '-'), metaOf(mk, conv)])])]);
   }
   function onListClick(e) {
@@ -1467,6 +1717,8 @@ button{font:inherit;color:inherit;cursor:pointer;background:none;border:0;paddin
     const conv = item.dataset.conv;
     const mk = marksOf(conv).find((m) => m.id === item.dataset.id);
     if (!mk) return;
+    const number = e.target.closest('.cbkm-num');
+    if (number) return togglePalette(number, {conv, id: mk.id, color: mk.color});
     const note = e.target.closest('.cbkm-note');
     if (note) return openEditor(conv, mk, note.getBoundingClientRect());
     if (e.target.closest('[data-act="del"]')) { removeMark(conv, mk); return; }
@@ -1505,6 +1757,7 @@ button{font:inherit;color:inherit;cursor:pointer;background:none;border:0;paddin
         ui.shadow.appendChild(b);
         S.badges.set(id, b);
       }
+      tint(b, info.color);
       b.textContent = '🔖' + (nums.get(id) || '?');
       positionBadge(b, info);
     }
@@ -1527,8 +1780,14 @@ button{font:inherit;color:inherit;cursor:pointer;background:none;border:0;paddin
     }
   }
   // 选中文字后的弹窗
-  function hideSelPop() { ui.selPop.style.display = 'none'; S.selTarget = null; }
+  function hideSelPop() {
+    if (ui.anchor === ui.color) closePalette();
+    ui.selPop.style.display = 'none';
+    S.selTarget = null;
+  }
+  let selecting = false;
   function updateSelPop() {
+    if (selecting || lifetime.signal.aborted) return;
     const sel = window.getSelection();
     if (!sel || sel.isCollapsed || !sel.rangeCount) return hideSelPop();
     const range = sel.getRangeAt(0);
@@ -1541,47 +1800,41 @@ button{font:inherit;color:inherit;cursor:pointer;background:none;border:0;paddin
     ui.selPop.style.display = 'flex';
     const w = ui.selPop.offsetWidth, hgt = ui.selPop.offsetHeight;
     let top = last.bottom + 6;
-    if (top + hgt > innerHeight - 8) top = last.top - hgt - 6;
+    const above = top + hgt > innerHeight - 8;
+    ui.selPop.dataset.above = String(above);
+    if (above) top = last.top - hgt - 6;
     ui.selPop.style.left = clamp(last.right - w / 2, 8, Math.max(8, innerWidth - w - 8)) + 'px';
     ui.selPop.style.top = Math.max(8, top) + 'px';
   }
-  // 悬停段落时的 🔖
-  function hideHover() { ui.hoverBtn.style.display = 'none'; S.hoverBlock = null; }
-  function hideHoverSoon() {
-    clearTimeout(hoverHideT);
-    hoverHideT = setTimeout(hideHover, 350);
-  }
-  // 能被「悬停标记」的「一段」：正文里的 p / li / pre 等；桌面版的用户消息气泡也算一段
   const BLOCK_SEL = 'p, li, pre, h1, h2, h3, h4, h5, h6, blockquote, table, td, th, [data-user-message-bubble]';
-  // 鼠标所指的「一段」；结构完全不认识时退而取整条消息
-  function blockFor(node, root) {
-    const el = node.nodeType === Node.TEXT_NODE ? node.parentElement : node;
-    if (!el || !root.contains(el) || el === root) return null;
-    const block = el.closest(BLOCK_SEL);
-    if (!block) return root.querySelector(BLOCK_SEL) ? null : root;
-    if (!root.contains(block)) return null;
-    return block.tagName === 'P' && block.parentElement.tagName === 'LI' ? block.parentElement : block;
-  }
-  function onMouseOver(e) {
-    if (ui.host.contains(e.target)) { clearTimeout(hoverHideT); return; }
-    const msg = messageFromNode(e.target);
-    if (!msg || isStreamed(msg.el)) return hideHoverSoon();
-    const block = blockFor(e.target, msg.el);
-    if (!block) return hideHoverSoon();
-    clearTimeout(hoverHideT);
-    if (block === S.hoverBlock) return;
-    S.hoverBlock = block;
-    ui.hoverBtn.style.display = 'flex';
-    repositionHover();
-  }
-  // 页面滚动时让 🔖 跟着段落走（鼠标不动时浏览器不会再发悬停事件，藏起来就出不来了）
-  function repositionHover() {
-    const block = S.hoverBlock;
-    if (!block) return;
-    const r = block.isConnected ? block.getBoundingClientRect() : null;
-    if (!r || r.bottom < 0 || r.top > innerHeight) return hideHover();
-    ui.hoverBtn.style.left = Math.max(6, r.left - 30) + 'px';
-    ui.hoverBtn.style.top = clamp(r.top, 4, innerHeight - 28) + 'px';
+  // 以第一个和最后一个实际选中的非空字符为准，避免把末尾刚碰到的下一段算进去。
+  function paragraphRange(range, root) {
+    const common = range.commonAncestorContainer;
+    const nodes = common.nodeType === Node.TEXT_NODE ? [common] : textNodesOf(common);
+    let first, last;
+    for (const n of nodes) {
+      if (!range.intersectsNode(n)) continue;
+      const start = range.startContainer === n ? range.startOffset : 0;
+      const end = range.endContainer === n ? range.endOffset : n.length;
+      if (!n.data.slice(start, end).trim()) continue;
+      first ||= n;
+      last = n;
+    }
+    if (!first) return null;
+    const blockFor = n => {
+      const block = n.parentElement.closest(BLOCK_SEL);
+      if (block && root.contains(block)) {
+        return block.tagName === 'PRE' ? (block.querySelector('code') || block) : block;
+      }
+      // 有些客户端将整条消息渲染为一个纯文本容器。
+      const wrapper = n.parentElement.closest('div, section, article');
+      return wrapper && root.contains(wrapper) ? wrapper : root;
+    };
+    const from = blockFor(first), to = blockFor(last);
+    const result = document.createRange();
+    result.setStart(from, 0);
+    result.setEnd(to, to.childNodes.length);
+    return result;
   }
 
   // ===== 事件 =====
@@ -1600,12 +1853,11 @@ button{font:inherit;color:inherit;cursor:pointer;background:none;border:0;paddin
     scrollT = setTimeout(() => {
       scrollT = 0;
       repositionBadges();
-      repositionHover();
       if (S.loaded && !document.querySelector('[data-is-streaming="true"]')) { checkConv(); observeOrder(); refreshHighlights(); }
     }, 120);
     if (!rafPending) {
       rafPending = true;
-      requestAnimationFrame(() => { rafPending = false; repositionBadges(); repositionHover(); hideSelPop(); });
+      requestAnimationFrame(() => { rafPending = false; repositionBadges(); hideSelPop(); });
     }
   }
   let rafPending = false;
@@ -1620,9 +1872,9 @@ button{font:inherit;color:inherit;cursor:pointer;background:none;border:0;paddin
   }
   function onConvChange(id) {
     closeEditor();
-    hideHover(); hideSelPop();
+    hideSelPop();
     delete ui.host.dataset.located;
-    if (HL) { HL.delete(HL_FLASH); HL.delete(HL_FLASH_SOFT); }
+    clearFlash();
     if (!S.pending) ui.toast.style.display = 'none';
     S.conv = id;
     ui.host.dataset.conv = id;
@@ -1682,21 +1934,21 @@ button{font:inherit;color:inherit;cursor:pointer;background:none;border:0;paddin
       loadData().then(() => { S.showHighlight = S.data.settings.highlight !== false; fullRefresh(); });
     });
     listen(window, 'pagehide', () => { if (saveTimer) saveNow(); });
-    listen(document, 'mousedown', (e) => { if (!ui.host.contains(e.target)) hideSelPop(); });
-    listen(document, 'mouseup', (e) => { if (!ui.host.contains(e.target)) setTimeout(updateSelPop, 0); });
-    listen(document, 'keyup', (e) => { if (e.key === 'Escape') { hideSelPop(); setPanel(false); return; } if (!ui.host.contains(e.target)) setTimeout(updateSelPop, 0); });
+    listen(document, 'mousedown', e => { if (e.button === 0 && !ui.host.contains(e.target)) { selecting = true; hideSelPop(); } }, true);
+    listen(document, 'mouseup', e => { selecting = false; if (!ui.host.contains(e.target)) setTimeout(updateSelPop, 0); }, true);
+    listen(window, 'blur', () => { selecting = false; closePalette(); hideSelPop(); });
+    listen(document, 'keyup', (e) => { if (e.key === 'Escape') { if (ui.anchor) closePalette(); else { hideSelPop(); setPanel(false); } return; } if (!ui.host.contains(e.target)) setTimeout(updateSelPop, 0); });
     listen(document, 'selectionchange', () => {
       const sel = window.getSelection();
       if (!sel || sel.isCollapsed) hideSelPop();
-      else setTimeout(updateSelPop, 0);
+      else if (!selecting) setTimeout(updateSelPop, 0);
     });
-    listen(document, 'mouseover', onMouseOver);
     listen(document, 'wheel', (e) => {
       if (!S.panelOpen || !e.deltaY || e.ctrlKey || e.composedPath().includes(ui.host)) return;
       if (e.composedPath().includes(getScroller()) || e.target.closest?.('[data-thread-find-target], main')) setPanel(false);
     }, {capture:true, passive:true});
     listen(window, 'scroll', onScroll, true);
-    listen(window, 'resize', () => { repositionHover(); hideSelPop(); repositionBadges(); });
+    listen(window, 'resize', () => { closePalette(); hideSelPop(); repositionBadges(); });
     ui.observer = new MutationObserver(() => {
       if (moTimer) return;
       moTimer = setTimeout(() => { moTimer = 0; onPageMutation(); }, 150);

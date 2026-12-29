@@ -1,12 +1,14 @@
-# ChatGPT 对话标记跳转 3.0
+# ChatGPT 对话标记跳转 3.2.1
 
-[下载 Windows x64 版](https://github.com/lanche0915/projects-of-lanche/releases/download/v3.0/ChatGPT-Bookmarks-3.0-Setup-x64.exe) · [使用说明](./使用说明.md) · [发布说明](https://github.com/lanche0915/projects-of-lanche/releases/tag/v3.0)
+[下载 Windows x64 版](https://github.com/lanche0915/projects-of-lanche/releases/download/v3.2.1/ChatGPT-Bookmarks-3.2.1-Setup-x64.exe) · [使用说明](./使用说明.md) · [发布说明](https://github.com/lanche0915/projects-of-lanche/releases/tag/v3.2.1)
 
-安装后直接打开桌面的 **ChatGPT**。选中原文，点「标记这段」或「标记并写想法」。在右侧 🔖 里可以按项目和对话回看、编辑想法、跳转原文，或将当前对话和全部对话分别导出为 Markdown。
+双击桌面上的 **ChatGPT**。选中文字后，可点「标记」「写想法」或「标记这段」。右侧的颜色圆点可切换七种颜色。拖动 🔖 可改变面板入口的位置，静置一分钟后它会变淡。
 
-3.0 只在本次编辑使内容发生变化、仍有标记且设置为「每次退出时询问」时显示退出保存框。点面板顶部「设置」随时切换。助手不会因为缺少调试参数而关闭或重启应用。
+安装时自动检查每台显示器的分辨率和 DPI 缩放，不更改系统设置。遇到模糊问题请参阅[显示检查说明](./使用说明.md#安装时的显示检查)。
 
-![模拟对话中回看标记和想法](./docs/notes-3.0.png)
+只在本次编辑使内容发生变化、仍有标记且设置为「每次退出时询问」时显示退出保存框。点面板顶部「设置」随时切换。助手不会因为缺少调试参数而关闭或重启应用。
+
+![模拟对话中的七色选文工具条](./docs/colors-3.2.1.png)
 
 [Chrome 和 Edge 扩展](./使用说明.md#网页版)仍为 2.0.0，本次只更新 Windows 桌面助手。
 
@@ -22,13 +24,15 @@
 
 ```powershell
 pwsh -File .\安装包\构建.ps1
-node .\检验\桌面版检验.mjs
+node .\检验\桌面版检验.mjs --idle
+node .\检验\冷启动检验.mjs
+node .\检验\显示缩放检验.mjs
 ```
 
-桌面版 130 项检查全部通过，涵盖 120 轮模拟对话、跨项目跳转、设置同步、退出判断、想法和导出。实机检查了在已打开的 ChatGPT 中自动加载面板、无编辑退出与从桌面图标重新连接。
+测试使用独立的浏览器目录和模拟对话。冷启动检验用无头浏览器代替客户端。显示缩放检验使用隐藏的退出弹窗，检查 100% 至 300% 的布局和当前屏幕的实际 DPI。
 
-安装包未签名。校验下载文件时，运行 `Get-FileHash .\ChatGPT-Bookmarks-3.0-Setup-x64.exe -Algorithm SHA256`，应与下方一致。
+安装包未签名。校验下载文件时，运行 `Get-FileHash .\ChatGPT-Bookmarks-3.2.1-Setup-x64.exe -Algorithm SHA256`，应与下方一致。
 
 ```text
-871FF793616AAE5672E5538E0F9FD1A948788412086FFA289B1A67C18D8CC11A
+678E37EAA2AFC748AC8D2C7BE4D8C456F87FBFDB8907FF295EBA9998B3BF2357
 ```

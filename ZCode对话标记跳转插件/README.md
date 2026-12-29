@@ -1,10 +1,12 @@
-# ZCode 对话标记跳转 3.0
+# ZCode 对话标记跳转 3.2.1
 
-[下载 Windows x64 版](https://github.com/lanche0915/projects-of-lanche/releases/download/v3.0/ZCode-Bookmarks-3.0-Setup-x64.exe) · [使用说明](./使用说明.md) · [发布说明](https://github.com/lanche0915/projects-of-lanche/releases/tag/v3.0)
+[下载 Windows x64 版](https://github.com/lanche0915/projects-of-lanche/releases/download/v3.2.1/ZCode-Bookmarks-3.2.1-Setup-x64.exe) · [使用说明](./使用说明.md) · [发布说明](https://github.com/lanche0915/projects-of-lanche/releases/tag/v3.2.1)
 
-安装后直接打开桌面的 **ZCode**。选中原文，点「标记这段」或「标记并写想法」。在右侧 🔖 里可以按项目和对话回看、编辑想法、跳转原文，或将当前对话和全部对话分别导出为 Markdown。
+双击桌面上的 **ZCode**。选中文字后，可点「标记」「写想法」或「标记这段」。右侧的颜色圆点可切换七种颜色。拖动 🔖 可改变面板入口的位置，静置一分钟后它会变淡。
 
-3.0 只在本次编辑使内容发生变化、仍有标记且设置为「每次退出时询问」时显示退出保存框。点面板顶部「设置」随时切换。助手不会因为缺少调试参数而关闭或重启应用。
+安装时自动检查每台显示器的分辨率和 DPI 缩放，不更改系统设置。遇到模糊问题请参阅[显示检查说明](./使用说明.md#安装时的显示检查)。
+
+只在本次编辑使内容发生变化、仍有标记且设置为「每次退出时询问」时显示退出保存框。点面板顶部「设置」随时切换。助手不会因为缺少调试参数而关闭或重启应用。
 
 ZCode 版支持从折叠的项目中查找已标记任务。任务未显示在侧栏时，可按提示在一分钟内打开目标任务，助手会继续定位。
 
@@ -20,13 +22,15 @@ ZCode 版支持从折叠的项目中查找已标记任务。任务未显示在�
 
 ```powershell
 pwsh -File .\安装包\构建.ps1
-node .\检验\ZCode检验.mjs
+node .\检验\ZCode检验.mjs --idle
+node .\检验\冷启动检验.mjs
+node .\检验\显示缩放检验.mjs
 ```
 
-检验使用独立的临时浏览器目录及 120 条消息的模拟页面，覆盖选文、两种完成键、跨项目定位、合并导出、清空和退出。实机检查了从桌面启动 ZCode、自动加载、无编辑退出和重新加载。
+测试使用独立的浏览器目录和模拟对话。冷启动检验用无头浏览器代替客户端。显示缩放检验使用隐藏的退出弹窗，检查 100% 至 300% 的布局和当前屏幕的实际 DPI。
 
-安装包未签名。校验下载文件时，运行 `Get-FileHash .\ZCode-Bookmarks-3.0-Setup-x64.exe -Algorithm SHA256`，应与下方一致。
+安装包未签名。校验下载文件时，运行 `Get-FileHash .\ZCode-Bookmarks-3.2.1-Setup-x64.exe -Algorithm SHA256`，应与下方一致。
 
 ```text
-7FC067F9023D13DB1C47BF21947332B4B95229F8A5A54719238EF2605C12A55A
+5EF84D2CCDD149B61D8F4D7411292569F268C7C262CACF8C0E39480CA5E39CEE
 ```

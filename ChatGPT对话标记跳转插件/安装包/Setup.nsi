@@ -1,5 +1,6 @@
 Unicode true
 ManifestDPIAware true
+ManifestDPIAwareness PerMonitorV2,PerMonitor
 RequestExecutionLevel user
 SetCompressor /SOLID zlib
 !include "MUI2.nsh"
@@ -14,16 +15,16 @@ SetCompressor /SOLID zlib
 !define TITLE "ChatGPT 对话标记"
 !define UNKEY "Software\Microsoft\Windows\CurrentVersion\Uninstall\ChatGPTBookmarks"
 Name "${TITLE}"
-OutFile "..\ChatGPT-Bookmarks-3.0-Setup-x64.exe"
+OutFile "..\ChatGPT-Bookmarks-3.2.1-Setup-x64.exe"
 InstallDir "$LOCALAPPDATA\Programs\ChatGPTBookmarks"
 Icon "${WORK}\bookmark.ico"
 UninstallIcon "${WORK}\bookmark.ico"
-VIProductVersion "3.0.0.0"
+VIProductVersion "3.2.1.0"
 VIAddVersionKey "ProductName" "${TITLE}"
 VIAddVersionKey "FileDescription" "${TITLE} 安装程序"
-VIAddVersionKey "FileVersion" "3.0.0"
+VIAddVersionKey "FileVersion" "3.2.1"
 VIAddVersionKey "LegalCopyright" "兰彻"
-BrandingText "ChatGPT 对话标记 3.0.0"
+BrandingText "ChatGPT 对话标记 3.2.1"
 !define MUI_WELCOMEPAGE_TITLE "安装 ChatGPT 对话标记"
 !define MUI_WELCOMEPAGE_TEXT "使用桌面和开始菜单中的 ChatGPT 图标同时打开应用和标记面板。安装会备份原快捷方式，卸载时还原。$\r$\n$\r$\n安装程序会为当前用户添加登录时启动的等待进程。助手通过本机调试通道连接应用，请仅在可信设备上使用。$\r$\n$\r$\n安装前请先退出旧助手。不会关闭应用或清除标记。"
 !insertmacro MUI_PAGE_WELCOME
@@ -49,6 +50,17 @@ Section
   SetOutPath "$INSTDIR"
   !insertmacro StopMonitor
   File "${WORK}\ChatGPTBookmarks.exe"
+  DetailPrint "正在检查各显示器的分辨率和 DPI 缩放…"
+  nsExec::ExecToStack /TIMEOUT=15000 '"$INSTDIR\ChatGPTBookmarks.exe" --check-display'
+  Pop $0
+  Pop $1
+  DetailPrint "$1"
+  ${If} $0 != 0
+    DetailPrint "未能确认每台显示器的缩放，助手将在打开弹窗时重试。"
+    MessageBox MB_ICONINFORMATION|MB_OK "未能确认全部屏幕的缩放。安装将继续。若文字模糊，请检查 Windows 显示设置中各屏幕的推荐分辨率和缩放，以及程序的高 DPI 兼容性设置。" /SD IDOK
+  ${Else}
+    DetailPrint "显示检查通过，助手将使用每个屏幕的 DPI。"
+  ${EndIf}
   SetOverwrite ifnewer
   File "/oname=node.exe" "${NODEEXE}"
   SetOverwrite on
@@ -62,7 +74,7 @@ Section
   SetOutPath "$INSTDIR"
   WriteUninstaller "$INSTDIR\Uninstall.exe"
   WriteRegStr HKCU "${UNKEY}" "DisplayName" "${TITLE}"
-  WriteRegStr HKCU "${UNKEY}" "DisplayVersion" "3.0.0"
+  WriteRegStr HKCU "${UNKEY}" "DisplayVersion" "3.2.1"
   WriteRegStr HKCU "${UNKEY}" "DisplayIcon" "$INSTDIR\ChatGPTBookmarks.exe"
   WriteRegStr HKCU "${UNKEY}" "InstallLocation" "$INSTDIR"
   WriteRegStr HKCU "${UNKEY}" "UninstallString" '$\"$INSTDIR\Uninstall.exe$\"'
