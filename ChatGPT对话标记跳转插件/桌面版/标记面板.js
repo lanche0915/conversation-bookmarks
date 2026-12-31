@@ -628,6 +628,30 @@
     const state = historyState(sc);
     return state.mounted && !state.loading && !state.more;
   }
+  // “用时”详情收起后，消息仍在当前时间线里，但不参与可见消息的排序和高亮。
+  // 只在主动跳转时按消息 ID 展开它所在的轮次，不触碰其他对话或工具卡片。
+  async function revealActivity(sc, mid, nav) {
+    if (!sc || !mid) return false;
+    const selector = '[data-turn-activity-window] [data-history-message-id="' + CSS.escape(mid) + '"]';
+    for (const row of sc.querySelectorAll(selector)) {
+      const thread = row.querySelector('[data-response-update-thread]')?.dataset.responseUpdateThread;
+      if (thread && thread !== nav.conv) continue;
+      const turn = row.closest('[data-turn-transcript="collapsed"]');
+      const button = turn?.querySelector('button[data-turn-disclosure-button][aria-expanded="false"]');
+      if (!isVisible(button) || button.disabled || button.ariaDisabled === 'true' ||
+          button.closest('[data-turn-transcript]') !== turn || nav.disclosure === button) continue;
+      if (!nav.active()) return false;
+      nav.disclosure = button;
+      button.click();
+      // 展开动画可能重建整条消息。重新按 ID 查找，避免使用已脱离文档的节点。
+      for (let i = 0; i < 25 && nav.active(); i++) {
+        if (findMessage(mid)) return true;
+        await sleep(80);
+      }
+      return false;
+    }
+    return false;
+  }
   async function reachStart(nav,mid) {
     let last = '', stable = 0, lastKick = 0, progress = Date.now(), attempts = 0;
     const started = Date.now();
@@ -641,7 +665,8 @@
       }
       const now = Date.now();
       const {loading,more,mounted,key,index} = historyState(sc);
-      if (mid && !loading && findMessage(mid)) return true;
+      if (mid && !loading && (findMessage(mid) || await revealActivity(sc,mid,nav))) return true;
+      if (!nav.active()) return false;
       if (last !== key) { last = key; progress = now; stable = 0; attempts = 0; }
       if (!mid && now-started > 1500 && ui.toast.textContent !== '正在加载更早的消息…') toast('正在加载更早的消息…',true);
       // 有些版本只显示最新一页，既不标注轮次下标，也不显示加载动画。
@@ -721,9 +746,11 @@
       // 空白首屏或时间线重建期间不滚动外层窗口，也不把空白页判为已搜完。
       const sc = timeline();
       const messages = getMessages();
-      if (!sc || !messages.length) { await sleep(120); continue; }
       const found = messages.find(m => m.id === mk.mid);
       if (found) return found;
+      if (await revealActivity(sc,mk.mid,nav)) return findMessage(mk.mid);
+      if (!nav.active()) break;
+      if (!sc || !messages.length) { await sleep(120); continue; }
       if (tryPosition && sc.scrollHeight > sc.clientHeight && !fromStart) {
         tryPosition = false;
         moveTimeline(sc,mk.frac*(sc.scrollHeight-sc.clientHeight),true);
@@ -1848,7 +1875,7 @@ button{font:inherit;color:inherit;cursor:pointer;background:none;border:0;paddin
     } catch (e) { console.warn('[对话标记] 高亮样式没能挂上', e); }
     const host = h('div');
     host.id = HOST_ID;
-    host.dataset.version = '3.7.3';
+    host.dataset.version = '3.7.4';
     const shadow = host.attachShadow({ mode: 'open' });
     try {
       const sheet = new CSSStyleSheet();
@@ -3333,7 +3360,7 @@ button{font:inherit;color:inherit;cursor:pointer;background:none;border:0;paddin
       moTimer = setTimeout(() => { moTimer = 0; onPageMutation(); }, 150);
     });
     ui.observer.observe(document.body, { childList:true, subtree:true, attributes:true,
-      attributeFilter:['aria-modal','hidden','open','data-is-default','data-app-action-sidebar-project-default','data-app-action-sidebar-project-label','data-app-action-sidebar-thread-title','data-thread-title'] });
+      attributeFilter:['aria-modal','hidden','open','data-turn-transcript','data-is-default','data-app-action-sidebar-project-default','data-app-action-sidebar-project-label','data-app-action-sidebar-thread-title','data-thread-title'] });
     ui.poll = setInterval(checkConv, URL_POLL_MS);
     if (window.navigation) listen(window.navigation, 'navigate', () => setTimeout(checkConv, 100));
     document.documentElement.setAttribute('data-cbkm', 'ready');

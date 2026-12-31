@@ -129,6 +129,40 @@ async function scenarioDesktop(ctx) {
     const closed = await jumpTo(page, item1.id);
     check('D8 从对话底部点条目 → 跳回标记处并闪烁，面板自动收起', (await page.ev('__t.inViewport("〔B2P2〕")')) && (await page.ev('__t.flash()')) && closed);
 
+    // 已结束的轮次把过程消息留在折叠区里，展开时客户端还可能替换原节点。
+    await page.ev(`(() => {
+      window.openedTurns = [];
+      for (const i of [1, 2]) {
+        const row = document.querySelector('[data-history-message-id="msg_B-a-' + i + '"]');
+        const turn = row.closest('[data-turn-transcript]');
+        const activity = row.closest('[data-transcript-key]');
+        activity.dataset.turnActivityWindow = '';
+        activity.hidden = true;
+        const button = document.createElement('button');
+        button.dataset.turnDisclosureButton = '';
+        button.ariaExpanded = 'false';
+        button.textContent = '用时 1 分钟';
+        button.onclick = () => {
+          window.openedTurns.push(i);
+          turn.dataset.turnTranscript = 'expanded';
+          button.ariaExpanded = 'true';
+          setTimeout(() => {
+            row.replaceWith(row.cloneNode(true));
+            activity.hidden = false;
+          }, 240);
+        };
+        turn.prepend(button);
+      }
+    })()`);
+    await toBottom(page);
+    await jumpTo(page, item1.id, 5500);
+    check('D8a 自动展开目标轮次的用时详情，等消息重建后精确高亮', await page.ev(`
+      openedTurns.join() === '2' && __t.inViewport('〔B2P2〕') &&
+      [...(CSS.highlights.get('cbkmFlash') || CSS.highlights.get('cbkmFlashSoft') || [])]
+        .some(r => r.toString() === ${JSON.stringify(quote)})`));
+    await jumpTo(page, item1.id, 4000);
+    check('D8b 再次跳转保持详情展开，不点击其他轮次', await page.ev(`openedTurns.join() === '2' && __t.inViewport('〔B2P2〕')`));
+
     await page.reload();
     await page.wait(READY, 15000, '整页刷新后脚本自动重新注入');
     await page.ev(HELPERS_D);
