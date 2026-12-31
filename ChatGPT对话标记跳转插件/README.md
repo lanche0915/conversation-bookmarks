@@ -1,6 +1,6 @@
 # ChatGPT 对话标记跳转 3.2.1
 
-[下载 Windows x64 版](https://github.com/lanche0915/projects-of-lanche/releases/download/v3.2.1/ChatGPT-Bookmarks-3.2.1-Setup-x64.exe) · [使用说明](./使用说明.md) · [发布说明](https://github.com/lanche0915/projects-of-lanche/releases/tag/v3.2.1)
+[下载 Windows x64 版](https://github.com/lanche0915/conversation-bookmarks/releases/download/v3.2.1/ChatGPT-Bookmarks-3.2.1-Setup-x64.exe) · [使用说明](./使用说明.md) · [发布说明](https://github.com/lanche0915/conversation-bookmarks/releases/tag/v3.2.1)
 
 双击桌面上的 **ChatGPT**。选中文字后，可点「标记」「写想法」或「标记这段」。右侧的颜色圆点可切换七种颜色。拖动 🔖 可改变面板入口的位置，静置一分钟后它会变淡。
 

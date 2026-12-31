@@ -1,15 +1,17 @@
-# 兰彻的项目集
+# ChatGPT 与 ZCode 对话标记
 
-## ChatGPT 与 ZCode 对话标记 3.2.1
+[返回兰彻的项目集](https://github.com/lanche0915/projects-of-lanche) · [DeepSeek Harness 插件](https://github.com/lanche0915/dsh-plugin-conversation-bookmarks)
+
+## Windows 版 3.2.1
 
 在长对话里选中一句话，记下当时的想法。以后点击摘录就能回到原文，也可以把整组摘录和想法保存成一份 Markdown 笔记。
 
 | Windows x64 客户端 | 安装包 | 说明与源码 |
 | --- | --- | --- |
-| ChatGPT | [下载 ChatGPT 3.2.1 安装包](https://github.com/lanche0915/projects-of-lanche/releases/download/v3.2.1/ChatGPT-Bookmarks-3.2.1-Setup-x64.exe) | [使用说明](./ChatGPT对话标记跳转插件/使用说明.md) · [项目目录](./ChatGPT对话标记跳转插件/) |
-| ZCode | [下载 ZCode 3.2.1 安装包](https://github.com/lanche0915/projects-of-lanche/releases/download/v3.2.1/ZCode-Bookmarks-3.2.1-Setup-x64.exe) | [使用说明](./ZCode对话标记跳转插件/使用说明.md) · [项目目录](./ZCode对话标记跳转插件/) |
+| ChatGPT | [下载 ChatGPT 3.2.1 安装包](https://github.com/lanche0915/conversation-bookmarks/releases/download/v3.2.1/ChatGPT-Bookmarks-3.2.1-Setup-x64.exe) | [使用说明](./ChatGPT对话标记跳转插件/使用说明.md) · [项目目录](./ChatGPT对话标记跳转插件/) |
+| ZCode | [下载 ZCode 3.2.1 安装包](https://github.com/lanche0915/conversation-bookmarks/releases/download/v3.2.1/ZCode-Bookmarks-3.2.1-Setup-x64.exe) | [使用说明](./ZCode对话标记跳转插件/使用说明.md) · [项目目录](./ZCode对话标记跳转插件/) |
 
-[3.2.1 发布说明和 SHA-256 校验值](https://github.com/lanche0915/projects-of-lanche/releases/tag/v3.2.1) · [ChatGPT 浏览器扩展 2.0](./ChatGPT对话标记跳转插件/使用说明.md#网页版) · [反馈问题](https://github.com/lanche0915/projects-of-lanche/issues)
+[3.2.1 发布说明和 SHA-256 校验值](https://github.com/lanche0915/conversation-bookmarks/releases/tag/v3.2.1) · [ChatGPT 浏览器扩展 2.0](./ChatGPT对话标记跳转插件/使用说明.md#网页版) · [反馈问题](https://github.com/lanche0915/conversation-bookmarks/issues)
 
 ### 3.2.1 使用要点
 
@@ -31,6 +33,6 @@
 
 ### 以前的版本
 
-[3.0](https://github.com/lanche0915/projects-of-lanche/releases/tag/v3.0) 首次提供 ChatGPT 和 ZCode 双版本及 Markdown 导出。
+[3.0](https://github.com/lanche0915/conversation-bookmarks/releases/tag/v3.0) 首次提供 ChatGPT 和 ZCode 双版本及 Markdown 导出。
 
-[2.0](https://github.com/lanche0915/projects-of-lanche/releases/tag/v2.0) 增加跨项目跳转、长对话定位和 Windows 安装包。[1.0](https://github.com/lanche0915/projects-of-lanche/releases/tag/v1.0) 支持在 ChatGPT 当前对话中标记和跳转。
+[2.0](https://github.com/lanche0915/conversation-bookmarks/releases/tag/v2.0) 增加跨项目跳转、长对话定位和 Windows 安装包。[1.0](https://github.com/lanche0915/conversation-bookmarks/releases/tag/v1.0) 支持在 ChatGPT 当前对话中标记和跳转。
