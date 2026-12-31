@@ -9,7 +9,7 @@ using System.Threading;
 
 [assembly: AssemblyTitle("ChatGPT 对话标记")]
 [assembly: AssemblyProduct("ChatGPT 对话标记")]
-[assembly: AssemblyVersion("3.7.1.0")]
+[assembly: AssemblyVersion("3.7.2.0")]
 internal class Launcher {
     [DllImport("user32.dll")]
     private static extern IntPtr SetThreadDpiAwarenessContext(IntPtr context);

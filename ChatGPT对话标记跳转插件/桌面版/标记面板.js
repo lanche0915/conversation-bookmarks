@@ -17,6 +17,9 @@
 (() => {
   'use strict';
 
+  // 新文档脚本也会在内嵌帧里执行，只有顶层 HTML 文档可以显示助手。
+  if (window !== window.top || document.contentType !== 'text/html') return;
+
   // ===== 常量 =====
   const HOST_ID = 'cbkm-root';
   const HL_MARK = 'cbkmMark';
@@ -1767,7 +1770,7 @@ button{font:inherit;color:inherit;cursor:pointer;background:none;border:0;paddin
     } catch (e) { console.warn('[对话标记] 高亮样式没能挂上', e); }
     const host = h('div');
     host.id = HOST_ID;
-    host.dataset.version = '3.7.1';
+    host.dataset.version = '3.7.2';
     const shadow = host.attachShadow({ mode: 'open' });
     try {
       const sheet = new CSSStyleSheet();

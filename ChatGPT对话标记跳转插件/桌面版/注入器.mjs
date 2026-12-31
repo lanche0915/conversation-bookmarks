@@ -37,8 +37,18 @@ export const loadScript = (policy = null) => {
   return `((cbkmExitPolicy,cbkmImageKey) => {\n${source}\n})(${JSON.stringify(policy)},${JSON.stringify(imageKey)});`;
 };
 
-// 哪些页面需要注入：桌面版的壳页面（app://-/index.html），以及壳里装载 chatgpt.com 的 webview
-export const DEFAULT_MATCH = (url) => /^app:\/\/-\/(index\.html)?([?#]|$)/.test(url) || /^https?:\/\/(chatgpt\.com|chat\.openai\.com)\//i.test(url);
+// 主窗口、宠物和快捷输入窗口共用 index.html。此函数也会在新文档里执行，保持自包含。
+export function DEFAULT_MATCH(url) {
+  let page;
+  try { page = new URL(url); } catch { return false; }
+  if (page.protocol === 'app:' && page.host === '-' && /^\/(index\.html)?$/.test(page.pathname)) {
+    const auxiliary = /^\/?(?:avatar-overlay|spotlight|global-dictation)(?:[/?#]|$)/i;
+    return !auxiliary.test(page.searchParams.get('initialRoute') || '') && !auxiliary.test(page.hash.slice(1));
+  }
+  // 内嵌网页还会访问同域的登录、会话接口等页面。只接受对话入口和对话链接。
+  return /^https?:$/.test(page.protocol) && /^(chatgpt\.com|chat\.openai\.com)$/.test(page.host) &&
+    /^\/(?:$|(?:c|chat|g|share|project)(?:\/|$))/.test(page.pathname);
+}
 const shortUrl = (url) => String(url || '').split(/[?#]/)[0].slice(0, 60);
 
 // 给一个页面目标注入：先登记「以后每个新文档加载前都执行」（整页刷新后仍有效），再立即在当前文档执行一次
@@ -56,6 +66,8 @@ export const isInjected = (session) => session.evaluate(`!!document.getElementBy
 // 连上桌面版后：给现有的对话页面注入，并持续盯着新页面（新窗口、新 webview、壳页面重建）
 // 返回 { count(): 已注入的页面数, stop() }
 export async function watchAndInject(cdp, { source = loadScript(), match = DEFAULT_MATCH, log = () => {}, retryMs = 1500, maxAttempts = 12, shots, save = md => saveMarkdown(md, undefined, shots), policy, setPolicy } = {}) {
+  // 登记的脚本在同一窗口导航后的每个文档里运行，不能沿用首次连接时的地址判断。
+  if (match === DEFAULT_MATCH) source = `if (window === window.top && (${DEFAULT_MATCH})(location.href)) {\n${source}\n}`;
   const sessions = new Map();   // targetId → Session
   const attempts = new Map();   // targetId → 已尝试次数
   const done = new Set();
@@ -112,7 +124,7 @@ export async function watchAndInject(cdp, { source = loadScript(), match = DEFAU
 
   async function handle(info) {
     const { targetId, url, type } = info;
-    if (stopped || !match(url) || done.has(targetId) || pending.has(targetId)) return;
+    if (stopped || (type !== 'page' && type !== 'webview') || !match(url) || done.has(targetId) || pending.has(targetId)) return;
     pending.add(targetId);
     try {
       let session = sessions.get(targetId);

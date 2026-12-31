@@ -1,6 +1,8 @@
-# ChatGPT 对话标记跳转 3.7.1
+# ChatGPT 对话标记跳转
 
-[下载 Windows x64 版](https://github.com/lanche0915/conversation-bookmarks/releases/download/v3.7.1/ChatGPT-Bookmarks-3.7.1-Setup-x64.exe) · [使用说明](./使用说明.md) · [发布说明](https://github.com/lanche0915/conversation-bookmarks/releases/tag/v3.7.1)
+[下载 Windows x64 版 3.7.1](https://github.com/lanche0915/conversation-bookmarks/releases/download/v3.7.1/ChatGPT-Bookmarks-3.7.1-Setup-x64.exe) · [使用说明](./使用说明.md) · [发布说明](https://github.com/lanche0915/conversation-bookmarks/releases/tag/v3.7.1)
+
+当前源码为 3.7.2，修复了打开宠物浮窗时多出一个标记助手的问题。上方的 3.7.1 安装包尚未包含此修复。
 
 双击桌面上的 **ChatGPT**。选中文字后，可点「标记」「写想法」或「标记这段」。右侧的颜色圆点可切换七种颜色。拖动 🔖 可改变面板入口的位置，静置一分钟后它会变淡。
 
@@ -25,6 +27,7 @@
 ```powershell
 pwsh -File .\安装包\构建.ps1
 node .\检验\桌面版检验.mjs --idle
+node .\检验\辅助窗口检验.mjs
 node .\检验\冷启动检验.mjs
 node .\检验\显示缩放检验.mjs
 node .\检验\截图检验.mjs
