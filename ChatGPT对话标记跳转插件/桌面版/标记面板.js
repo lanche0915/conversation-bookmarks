@@ -543,7 +543,7 @@
 
   // ===== 滚动容器 =====
   function getScroller() {
-    if (scrollerCache && scrollerCache.isConnected && scrollerCache !== document) return scrollerCache;
+    if (scrollerCache && isVisible(scrollerCache)) return scrollerCache;
     // 从第一条看得见的消息往上找（桌面版里页面还留着不可见的旧对话，不能随便拿一条）
     const first = getMessages()[0];
     let p = first ? first.el.parentElement : null;
@@ -622,7 +622,7 @@
     const mounted = content && isVisible(content) && rect && rect.height > 0 && rect.top < view.bottom && rect.bottom > view.top && !(Number(index)>0);
     const key = [sc.scrollHeight,sc.dataset.windowRowCount,sc.dataset.renderUnitCount,index,
       first?.dataset.rowId,first?.querySelector('[data-history-message-id]')?.dataset.historyMessageId].join('/');
-    return {loading,more,mounted,key};
+    return {loading,more,mounted,key,index};
   }
   function atFirstTurn(sc) {
     const state = historyState(sc);
@@ -633,13 +633,23 @@
     const started = Date.now();
     while (nav.active() && Date.now() < nav.until) {
       const sc = timeline();
-      if (!sc) return false;
+      // 加载上一页时客户端会短暂卸载滚动容器。
+      if (!sc) {
+        if (Date.now()-progress > 10000) return false;
+        await sleep(100);
+        continue;
+      }
       const now = Date.now();
-      const {loading,more,mounted,key} = historyState(sc);
+      const {loading,more,mounted,key,index} = historyState(sc);
       if (mid && !loading && findMessage(mid)) return true;
       if (last !== key) { last = key; progress = now; stable = 0; attempts = 0; }
       if (!mid && now-started > 1500 && ui.toast.textContent !== '正在加载更早的消息…') toast('正在加载更早的消息…',true);
-      if (sc.scrollTop <= 1 && mounted && !loading && !more) {
+      // 有些版本只显示最新一页，既不标注轮次下标，也不显示加载动画。
+      // 如果顺序表表明目标在这一页之前，继续触发向上加载，不能把临时的顶部当作第一轮。
+      const atTop = sc.scrollTop <= 1 && mounted && !loading && !more;
+      const probe = mid && atTop && index == null && desktop() &&
+        (now-progress < 1600 || directionOf(mid).dir < 0);
+      if (atTop && !probe) {
         if (!stable) stable = now;
         if (now-stable >= 700) { fullRefresh(); return true; }
       } else {
@@ -695,31 +705,31 @@
       const k = pos.get(m.id);
       if (k !== undefined) { if (k < min) min = k; if (k > max) max = k; }
     }
+    if (max < 0) return { dir: 0, dist: 0 };
     if (max < ti) return { dir: 1, dist: ti - max };
     if (min > ti) return { dir: -1, dist: min - ti };
     return { dir: 0, dist: 0 };
   }
   // 旧比例在追加消息后会失准。先试记录位置，早期标记从已加载的首轮向下找。
   async function seekMessage(mk,nav) {
-    let sc = timeline() || getScroller();
-    if (!sc) return null;
     const hasPosition = Number.isFinite(mk.frac);
     const index = orderOf(nav.conv).findIndex(m=>m.id === mk.mid);
     const early = (hasPosition && mk.frac < 0.12) || (index >= 0 && index < 12);
-    if (hasPosition && sc.scrollHeight > sc.clientHeight) {
-      moveTimeline(sc,mk.frac*(sc.scrollHeight-sc.clientHeight),true);
-      await waitRender(450);
-      if (!nav.active()) return null;
-      const found = findMessage(mk.mid);
-      if (found) return found;
-    }
     let fromStart = false, dir = 0, lastStep = 0, switches = 0, bottomHits = 0;
-    let needStart = early;
+    let needStart = early, tryPosition = hasPosition;
     while (nav.active() && Date.now() < nav.until) {
-      sc = timeline() || getScroller();
-      if (!sc) break;
-      const found = findMessage(mk.mid);
+      // 空白首屏或时间线重建期间不滚动外层窗口，也不把空白页判为已搜完。
+      const sc = timeline();
+      const messages = getMessages();
+      if (!sc || !messages.length) { await sleep(120); continue; }
+      const found = messages.find(m => m.id === mk.mid);
       if (found) return found;
+      if (tryPosition && sc.scrollHeight > sc.clientHeight && !fromStart) {
+        tryPosition = false;
+        moveTimeline(sc,mk.frac*(sc.scrollHeight-sc.clientHeight),true);
+        await waitRender(450);
+        continue;
+      }
       if (needStart || (!fromStart && sc.scrollTop <= 1)) {
         if (!await reachStart(nav,mk.mid)) { nav.incomplete = true; break; }
         if (!nav.active()) break;
@@ -740,8 +750,8 @@
       observeOrder();
       const {dir:hint,dist} = directionOf(mk.mid);
       let next = hint || dir || -1;
-      // 在顶部向下检查时，即使顺序缓存不全也不反复跳回顶部。
-      if (fromStart && sc.scrollTop <= 1) next = 1;
+      // 从首轮开始逐屏向下检查，避免顺序缓存不全导致反复回跳。
+      if (fromStart) next = 1;
       if (dir && next !== dir) switches++;
       if (switches > 5 && !fromStart) { needStart = true; continue; }
       if (switches > 5) next = 1;
@@ -1249,6 +1259,7 @@
     return [current && conv === S.conv ? '当前' : '', S.data.routes[conv]?.label, conversationTitle(conv)].filter(Boolean).join(' · ');
   }
   function cancelJump() {
+    S.pending?.search?.abort();
     S.pending = null;
     try { sessionStorage.removeItem(JUMP_KEY); } catch {}
   }
@@ -1260,49 +1271,116 @@
       toast('未能打开目标对话，请确认项目和对话仍可访问');
       return;
     }
-    if (S.conv !== req.conv || S.locating || !getMessages().length ||
-        Date.now() < req.ready) return;
+    if (S.conv !== req.conv || !getMessages().length) {
+      req.mounted = null;
+      return;
+    }
+    // 点击后侧栏先切换，旧消息可能尚未卸载。等目标时间线挂载稳定再开始滚动。
+    const sc = timeline();
+    if (!sc || S.locating) return;
+    if (req.mounted !== sc) {
+      req.mounted = sc;
+      req.ready = Date.now() + 300;
+      return;
+    }
+    if (Date.now() < req.ready) return;
     const mk = marksOf(req.conv).find((m) => m.id === req.id);
     cancelJump();
     if (mk) locate(mk);
   }
-  async function openDesktop(req, route) {
-    const find = () => {
-      const rows = Array.from(document.querySelectorAll(THREAD));
-      return rows.find((el) => el.dataset.appActionSidebarThreadId === route?.thread) ||
-        rows.find((el) => threadMatches(el, req.conv) || (route?.archive && el.dataset.sidebarArchiveThreadId === route.archive));
+  function watchJumpInput(req) {
+    const search = req.search = new AbortController();
+    const interrupt = () => {
+      if (S.pending !== req) return;
+      cancelJump();
+      ui.toast.style.display = 'none';
     };
-    const project = route?.project && Array.from(document.querySelectorAll(PROJECT))
-      .find((el) => el.dataset.appActionSidebarProjectId === route.project);
-    if (project?.dataset.appActionSidebarProjectCollapsed === 'true') {
-      project.click();
-      await waitRender();
+    for (const type of ['wheel','pointerdown','touchstart','keydown']) {
+      window.addEventListener(type, interrupt, {capture:true, passive:true, signal:search.signal});
     }
-    // 某些版本将项目里的旧对话收在「显示全部」后面。
-    for (let i = 0; i < 12 && S.pending === req; i++) {
-      const row = find();
-      if (row) { row.click(); return; }
-      if (i === 3 && route?.project) {
-        const list = Array.from(document.querySelectorAll('[data-app-action-sidebar-project-list-id]'))
-          .find((el) => el.dataset.appActionSidebarProjectListId === route.project);
-        const more = Array.from(list?.querySelectorAll('button,[role="button"]') || []).find((el) =>
-          !el.closest(THREAD) && /^(显示全部|显示更多|查看更多|展开全部|show (all|more))$/i.test(el.textContent.trim()));
-        more?.click();
+  }
+  async function openDesktop(req, route) {
+    const available = el => isVisible(el) && !el.matches(':disabled,[aria-disabled="true"],[aria-busy="true"],[inert]') &&
+      !el.closest('[aria-hidden="true"],[inert]');
+    const expanded = new Set();
+    function expand(key, el) {
+      if (!el || expanded.has(key) || !available(el)) return false;
+      expanded.add(key);
+      el.click();
+      return true;
+    }
+    const started = Date.now();
+    let lastClick = 0, clicks = 0, lastPage = '', lastScroll = -1;
+    try {
+      while (S.loaded && S.pending === req && Date.now() < Math.min(req.until, started + 15000)) {
+        checkConv();
+        if (S.pending !== req) return;
+        if (S.conv === req.conv) {
+          await sleep(150);
+          continue;
+        }
+        const rows = Array.from(document.querySelectorAll(THREAD));
+        // 同一对话可能有隐藏副本，旧侧栏 ID 也可能已变。优先按稳定的对话 ID 找可用入口。
+        const row = rows.find(el => threadMatches(el, req.conv) && available(el)) ||
+          rows.find(el => el.dataset.appActionSidebarThreadId === route?.thread &&
+            (!el.dataset.sidebarArchiveThreadId || el.dataset.sidebarArchiveThreadId === route.archive) && available(el));
+        if (row) {
+          if (clicks < 2 && Date.now()-lastClick > 2500) {
+            clicks++;
+            lastClick = Date.now();
+            row.click();
+          }
+        } else if (!clicks) {
+          const section = Array.from(document.querySelectorAll('[data-app-action-sidebar-section]')).find(el =>
+            (route?.project ? /^(projects|项目)$/i : /^(recents?|最近|最近对话)$/i).test(el.dataset.appActionSidebarSectionHeading));
+          const project = Array.from(document.querySelectorAll(PROJECT)).find(el =>
+            el.dataset.appActionSidebarProjectId === route?.project && available(el));
+          // 每次展开都可能替换整棵列表，下一轮重新查询，不复用旧节点。
+          if (expand('sidebar', document.querySelector('[data-app-shell-sidebar-toggle][aria-expanded="false"]')) ||
+              expand('section', section?.querySelector('[data-app-action-sidebar-section-toggle][aria-expanded="false"]')) ||
+              expand('project', project?.dataset.appActionSidebarProjectCollapsed === 'true' && project)) {
+            await sleep(180);
+            continue;
+          }
+          const list = route?.project ? Array.from(document.querySelectorAll('[data-app-action-sidebar-project-list-id]'))
+            .find(el => el.dataset.appActionSidebarProjectListId === route.project && isVisible(el)) : section;
+          const more = Array.from(list?.querySelectorAll('button,[role="button"]') || []).find(el =>
+            !el.closest(THREAD) && available(el) &&
+            /^(展开显示|显示全部|显示更多|查看更多|展开全部|加载更多|show (all|more)|load more)$/i.test(el.textContent.trim()));
+          if (more) {
+            const page = list.querySelectorAll(THREAD).length + ':' + more.textContent.trim();
+            if (lastPage !== page) { lastPage = page; more.click(); }
+          } else if (section && !route?.project && Date.now()-started > 500) {
+            // 最近对话滚到底部才会请求下一页。只在列表变长后继续滚动。
+            const sc = section.closest('[data-app-action-sidebar-scroll]');
+            if (sc && sc.scrollHeight > sc.clientHeight && sc.scrollHeight !== lastScroll) {
+              lastScroll = sc.scrollHeight;
+              sc.scrollTo({top:lastScroll,behavior:'instant'});
+            }
+          }
+        }
+        await sleep(150);
       }
-      await sleep(150);
-    }
-    if (S.pending === req) toast('侧栏里没找到「' + groupName(req.conv) + '」，请在一分钟内手动打开，助手会接着定位。', true);
+      if (S.pending === req && S.loaded) toast(S.conv === req.conv ? '正在等待对话加载…' :
+        '尚未打开「' + groupName(req.conv) + '」，手动打开后会接着定位。', true);
+    } finally { req.search.abort(); }
   }
   async function jumpToMark(conv, mk) {
     cancelJump();
     if (conv === S.conv) { await locate(mk); return; }
     if (conv === 'new') { toast('这条标记还没有可用的对话链接'); return; }
-    if (S.rev !== S.savedRev && !(await saveNow())) return;
-    const route = S.data.routes[conv];
-    const req = { conv, id: mk.id, until: Date.now() + 60000, ready: Date.now() + 350 };
+    const req = { conv, id: mk.id, until: Date.now() + 60000 };
     S.pending = req;
+    const isDesktop = desktop();
+    if (isDesktop) watchJumpInput(req);
+    if (S.rev !== S.savedRev && !(await saveNow())) {
+      if (S.pending === req) cancelJump();
+      return;
+    }
+    if (S.pending !== req) return;
+    const route = S.data.routes[conv];
     toast('正在打开目标对话…', true);
-    if (desktop()) { await openDesktop(req, route); return; }
+    if (isDesktop) { await openDesktop(req, route); return; }
     // 只允许当前站点上的对话路径，不保存查询串。完整导航后由当前标签页接续定位。
     const path = route?.path || '/c/' + encodeURIComponent(conv);
     const url = new URL(path, location.origin);
@@ -1770,7 +1848,7 @@ button{font:inherit;color:inherit;cursor:pointer;background:none;border:0;paddin
     } catch (e) { console.warn('[对话标记] 高亮样式没能挂上', e); }
     const host = h('div');
     host.id = HOST_ID;
-    host.dataset.version = '3.7.2';
+    host.dataset.version = '3.7.3';
     const shadow = host.attachShadow({ mode: 'open' });
     try {
       const sheet = new CSSStyleSheet();

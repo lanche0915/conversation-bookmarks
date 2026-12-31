@@ -194,6 +194,88 @@ async function scenarioDesktop(ctx) {
     await page.ev('__t.root().querySelector(".cbkm-all").click()');
     await jumpTo(page, d.marks.A[0].id, 30000);
     check('D15 从项目 B 跳回项目 A 的长对话并找回原文', await page.ev(`__mock.visibleThreadId()==='A' && __t.inViewport('〔A2P2〕') && __t.flash()`));
+
+    // 同一对话同时有折叠的项目入口和可见的最近入口。旧的侧栏 ID 已发生变化。
+    await page.ev(`(() => {
+      const row = document.getElementById('side-B');
+      const stale = row.cloneNode(true);
+      stale.removeAttribute('id');
+      stale.hidden = true;
+      stale.onclick = () => window.staleClick = true;
+      row.before(stale);
+      row.dataset.appActionSidebarThreadId = 'local:B';
+      __t.root().querySelector('.cbkm-all').click();
+    })()`);
+    await jumpTo(page, item1.id, 6000);
+    check('D16 按对话 ID 选择可见入口，跳过旧的隐藏副本', await page.ev(`!window.staleClick && __mock.visibleThreadId()==='B' && __t.inViewport('〔B2P2〕')`));
+
+    // 项目需要分两次展开。原文比首屏晚到，顶部没有进度条，也没有轮次下标。
+    await page.ev(`(() => {
+      const row = document.getElementById('side-A');
+      const list = document.createElement('div');
+      list.dataset.appActionSidebarProjectListId = 'project:A';
+      row.before(list);
+      row.hidden = true;
+      list.appendChild(row);
+      const more = document.createElement('button');
+      more.textContent = '展开显示';
+      list.appendChild(more);
+      window.pagesLoaded = 0;
+      more.onclick = () => {
+        more.disabled = true;
+        setTimeout(() => {
+          if (++window.pagesLoaded === 2) { more.remove(); row.hidden = false; return; }
+          const extra = document.createElement('div');
+          extra.dataset.appActionSidebarThreadId = 'local:other';
+          list.prepend(extra);
+          more.disabled = false;
+          more.textContent = '显示更多';
+        }, 1100);
+      };
+      const sc = document.querySelector('#pane-A .thread-scroll-container');
+      const turns = sc.querySelector('.turns');
+      row.addEventListener('click', () => {
+        const old = sc.cloneNode(false);
+        sc.replaceWith(old);
+        const part = document.createElement('div');
+        part.innerHTML = [...turns.querySelectorAll('.vturn')].at(-1).outerHTML;
+        part.firstChild.removeAttribute('data-turn-index');
+        part.style.minHeight='1100px';
+        old.appendChild(part);
+        window.kicks = 0;
+        let start;
+        old.addEventListener('wheel', e => {
+          if (e.deltaY >= 0 || old.scrollTop > 1) return;
+          start ??= Date.now();
+          if (Date.now()-start < 1100 || ++window.kicks < 2) return;
+          old.replaceWith(sc);
+          sc.scrollTop = 0;
+          sc.dispatchEvent(new Event('scroll'));
+        });
+      }, {once:true});
+      __t.root().querySelector('.cbkm-all').click();
+    })()`);
+    await jumpTo(page, d.marks.A[0].id, 14000);
+    check('D17 自动展开两页旧对话，等无加载提示的历史补齐后定位原文', await page.ev(`window.pagesLoaded===2 && window.kicks>=2 && __t.inViewport('〔A2P2〕') && __t.flash()`));
+
+    await page.ev(`(() => {
+      const sc = __t.scroller();
+      const pane = sc.parentNode;
+      sc.remove();
+      setTimeout(() => { pane.appendChild(sc); sc.scrollTop = sc.scrollHeight; }, 1800);
+    })()`);
+    await jumpTo(page, d.marks.A[0].id, 9000);
+    check('D18 当前对话暂时空白，时间线重新挂载后仍能定位', await page.ev(`__t.inViewport('〔A2P2〕') && __t.flash()`));
+
+    await page.ev(`(() => {
+      document.getElementById('side-B').hidden = true;
+      __t.root().querySelector('.cbkm-all').click();
+      __t.root().querySelector('.cbkm-item[data-id="${item1.id}"]').click();
+      window.dispatchEvent(new WheelEvent('wheel'));
+      document.getElementById('side-B').hidden = false;
+    })()`);
+    await sleep(700);
+    check('D19 用户滚动后取消等待，不再自动切换到迟到的对话', await page.ev(`__mock.visibleThreadId()==='A'`));
   } catch (e) {
     check('桌面版结构场景', false, (e.stack || e.message).split('\n').slice(0, 4).join(' | '));
   } finally { await page.close(); }
