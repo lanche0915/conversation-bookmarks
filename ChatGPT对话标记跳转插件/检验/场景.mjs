@@ -20,7 +20,7 @@ export const HELPERS = `window.__t = {
   inViewport(token) { const r = this.tokenRect(token); return !!r && r.top >= 0 && r.bottom <= innerHeight; },
   // 含记号的文字上，高亮规则实际算出来的背景色（验证样式真的挂上了）
   hlStyle(token) { const n = this.node(token); return n ? getComputedStyle(n.parentElement, '::highlight(cbkmMark)').backgroundColor : null; },
-  items() { const s = this.root(); if (!s) return []; return Array.from(s.querySelectorAll('.cbkm-item'), (el) => ({ id: el.dataset.id, text: el.textContent })); },
+  items() { const s = this.root(); if (!s) return []; return Array.from(s.querySelectorAll('.cbkm-item'), (el) => ({ id: el.dataset.id, text: (el.closest('.cbkm-turn')?.querySelector('.cbkm-turn-toggle')?.textContent || '') + el.textContent })); },
   markCount() { const h = CSS.highlights.get('cbkmMark'); return h ? h.size : -1; },
   flash() { return CSS.highlights.has('cbkmFlash') || CSS.highlights.has('cbkmFlashSoft'); },
   badges() { return Array.from(this.root().querySelectorAll('.cbkm-badge')).filter((b) => b.style.display !== 'none').map((b) => b.textContent); },
@@ -218,6 +218,7 @@ export const scenarioProjects = (ctx) => run(ctx, '网页跨项目', async (page
   await selectAndMark(page, '〔A1P2〕', 24);
   const second = await page.ev('__t.items()[0].id');
   await page.ev('__t.root().querySelector(".cbkm-all").click()');
+  await page.ev('__t.root().querySelectorAll(".cbkm-category-bulk[data-action=expand]").forEach(b=>b.click())');
   check('P1 两个项目中相同消息编号和选区都保留，全部对话有清空按钮', first !== second &&
     await page.ev(`__t.items().some(i => i.id === "${first}") && __t.items().some(i => i.id === "${second}") && !__t.tool("全部清空").hidden`));
   await page.ev(`__t.root().querySelector('[data-id="${first}"]').click()`);

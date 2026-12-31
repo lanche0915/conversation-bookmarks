@@ -188,6 +188,7 @@ async function scenarioDesktop(ctx) {
     await page.ev(`document.getElementById('project-B').click()`);
     await page.ev('__t.root().querySelector(".cbkm-all").click()');
     check('D13 全部对话按项目和对话分组', await page.ev(`['项目 A','项目 B'].every(label=>__t.root().querySelector('.cbkm-list').textContent.includes(label))`));
+    await page.ev('__t.root().querySelector(".cbkm-projects-bulk[data-action=expand]")?.click()');
     await jumpTo(page, item1.id);
     check('D14 从首页展开折叠项目，按独立的侧栏 ID 打开对话 B', await page.ev(`__mock.visibleThreadId()==='B' && __t.inViewport('〔B2P2〕') && __t.flash() && !document.getElementById('side-B').hidden`));
     await page.ev('__t.root().querySelector(".cbkm-all").click()');
@@ -299,6 +300,7 @@ async function scenarioExit(ctx) {
     session=startSession(file);
     await enter(session);
     await page.ev('__t.root().querySelector(".cbkm-all").click()');
+    await page.ev('__t.root().querySelector(".cbkm-projects-bulk[data-action=expand]")?.click()');
     check('E2 只保存这一次会保留所有对话，下次仍询问', !session.always && await page.ev('__t.items().length===2'));
     const recolor = async id => {
       await page.ev('__t.root().querySelector(".cbkm-num").click()');
@@ -470,7 +472,7 @@ async function scenarioNotes(ctx) {
     const selector = paragraph ? '.cbkm-mark-paragraph' : only ? '.cbkm-mark' : '.cbkm-mark-note';
     await page.wait(`__t.root().querySelector("${selector}").offsetWidth>0`, 2000);
     if (only) {
-      check('K0a 三个按钮文字及顺序',await page.ev('Array.from(__t.root().querySelectorAll(".cbkm-selpop button:not(.cbkm-color)"),b=>b.textContent).join("/") === "标记/写想法/标记这段"'));
+      check('K0a 四个图标标签及顺序',await page.ev('Array.from(__t.root().querySelectorAll(".cbkm-selpop button:not(.cbkm-color):not([hidden])"),b=>b.getAttribute("aria-label")).join("/") === "标记/复制/写想法/标记这段"'));
       await page.shot('N0 选文工具条.png');
     }
     await click(selector);
@@ -553,6 +555,7 @@ async function scenarioNotes(ctx) {
     await write(file);
     check('N8 当前对话单独导出',!readFileSync(file,'utf8').includes('结尾标识') && readFileSync(file,'utf8').includes('另一组想法'));
     await click('.cbkm-all');
+    await page.ev('__t.root().querySelector(".cbkm-projects-bulk[data-action=expand]")?.click()');
     await page.shot('N2 全部对话的想法.png');
     check('N9 全部对话列表展示所有想法',await page.ev('__t.items().length===3 && __t.items().some(m=>m.text.includes("补充")) && __t.items().some(m=>m.text.includes("另一组想法"))'));
     await write(file);

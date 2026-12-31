@@ -23,6 +23,7 @@ import net from 'node:net';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { Cdp, probeDebuggerPort } from './cdp.mjs';
 import { loadScript, watchAndInject, DEFAULT_MATCH } from './注入器.mjs';
+import { createShots } from './截图.mjs';
 import { WINDOWS_UI } from './保存文档.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
@@ -225,6 +226,7 @@ export async function finishSession(session, file = PREF, choose = () => powersh
   const answer = await choose();
   const policy = { always: answer === 'always', discard: answer === 'discard' ? session.id : null };
   writePolicy(file, policy);
+  return answer === 'discard';
 }
 export function setSavePolicy(session, always, file = PREF) {
   if (!session || typeof always !== 'boolean') throw new Error('保存设置无效');
@@ -339,7 +341,8 @@ export async function main() {
     const cdp = await Cdp.connect(`http://127.0.0.1:${port}`);
     log('已连上桌面版的调试通道，开始注入…');
     const session = !once && !NO_PROMPT && !pid ? startSession() : null;
-    const options = { source: loadScript(session), match, log, policy: session,
+    const shots = createShots(path.join(path.dirname(PREF), 'screenshots.json'));
+    const options = { shots, source: loadScript(session), match, log, policy: session,
       setPolicy: always => setSavePolicy(session, always) };
     const watcher = await watchAndInject(cdp, options);
     if (once) {
@@ -369,8 +372,11 @@ export async function main() {
         }
       }
       // 手动退出与关闭 ZCode 共用一次保存选择，包括重连后的会话。
-      try { await finishSession(session); }
+      let discard=false;
+      try { discard = await finishSession(session); }
       catch (e) { log('未能更新退出偏好，标记和想法仍保留在应用中。' + (e.code || '')); }
+      try { await shots.settle(!!discard); }
+      catch (e) { log('未能完成截图处理，恢复文件已保留在助手数据目录。' + (e.code || '')); }
     }
     if (manualExit) { log('已从面板退出助手，ZCode 继续运行。'); return 0; }
     if (!resident) { log('桌面版已退出，助手也退出。下次从应用图标启动即可。'); return 0; }

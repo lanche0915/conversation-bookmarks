@@ -9,7 +9,7 @@ using System.Threading;
 
 [assembly: AssemblyTitle("ChatGPT 对话标记")]
 [assembly: AssemblyProduct("ChatGPT 对话标记")]
-[assembly: AssemblyVersion("3.2.1.0")]
+[assembly: AssemblyVersion("3.7.1.0")]
 internal class Launcher {
     [DllImport("user32.dll")]
     private static extern IntPtr SetThreadDpiAwarenessContext(IntPtr context);
@@ -66,6 +66,17 @@ internal class Launcher {
             existing.Dispose();
             return;
         }
+        // 由 Windows 任务计划程序启动，避免继承发起者的应用包生命周期。
+        var script = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "独立启动.ps1");
+        if (File.Exists(script)) {
+            using (var proc = Process.Start(new ProcessStartInfo {
+                FileName = Path.Combine(Environment.SystemDirectory, @"WindowsPowerShell\v1.0\powershell.exe"),
+                Arguments = "-NoProfile -NonInteractive -ExecutionPolicy Bypass -File \"" + script + "\" -Mode Start",
+                UseShellExecute = false, CreateNoWindow = true
+            })) {
+                if (proc.WaitForExit(6000) && proc.ExitCode == 0) return;
+            }
+        }
         using (Process.Start(new ProcessStartInfo {
             FileName = Application.ExecutablePath, Arguments = "--watch",
             WorkingDirectory = AppDomain.CurrentDomain.BaseDirectory,
@@ -79,7 +90,8 @@ internal class Launcher {
         bool first;
         using (var stop = new EventWaitHandle(false, EventResetMode.ManualReset, StopEvent, out first)) {
             if (!first) return 0;
-            var seen = new HashSet<int>();
+            var previous = new HashSet<int>();
+            int mainPid = 0;
             int session = Process.GetCurrentProcess().SessionId;
             do {
                 try {
@@ -91,11 +103,28 @@ internal class Launcher {
                             catch (System.ComponentModel.Win32Exception) {}
                         }
                     }
-                    seen.IntersectWith(active);
-                    if (active.Count > 0 && seen.Count == 0) {
-                        Launch("--attach");
-                        seen = active;
+                    if (mainPid != 0 && active.Contains(mainPid)) continue;
+                    mainPid = 0;
+                    if (active.Count == 0 || active.SetEquals(previous)) { previous = active; continue; }
+                    // 只跟踪真正的主进程，重启后残留的渲染器和语言服务不会挡住新窗口。
+                    using (var search = new System.Management.ManagementObjectSearcher(
+                        "SELECT ProcessId,CommandLine FROM Win32_Process WHERE Name='ChatGPT.exe' AND SessionId=" + session))
+                    using (var rows = search.Get()) {
+                        foreach (System.Management.ManagementObject row in rows) {
+                            string cmd = row["CommandLine"] as string;
+                            if (String.IsNullOrEmpty(cmd) || cmd.Contains("--type=") || !cmd.Contains("--remote-debugging-port=")) continue;
+                            int id = Convert.ToInt32(row["ProcessId"]);
+                            if (!active.Contains(id)) continue;
+                            Launch("--attach");
+                            mainPid = id;
+                            break;
+                        }
                     }
+                    previous = active;
+                } catch (System.Management.ManagementException) {
+                    // Windows 更新期间 WMI 可能暂时不可用。
+                } catch (UnauthorizedAccessException) {
+                    // 不提升权限，下轮重新检查。
                 } catch (InvalidOperationException) {
                     // 枚举进程暂时失败时，下轮继续。
                 } catch (System.ComponentModel.Win32Exception) {

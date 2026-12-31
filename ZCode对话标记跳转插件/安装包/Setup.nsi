@@ -15,16 +15,16 @@ SetCompressor /SOLID zlib
 !define TITLE "ZCode 对话标记"
 !define UNKEY "Software\Microsoft\Windows\CurrentVersion\Uninstall\ZCodeBookmarks"
 Name "${TITLE}"
-OutFile "..\ZCode-Bookmarks-3.2.1-Setup-x64.exe"
+OutFile "..\ZCode-Bookmarks-3.7.1-Setup-x64.exe"
 InstallDir "$LOCALAPPDATA\Programs\ZCodeBookmarks"
 Icon "${WORK}\bookmark.ico"
 UninstallIcon "${WORK}\bookmark.ico"
-VIProductVersion "3.2.1.0"
+VIProductVersion "3.7.1.0"
 VIAddVersionKey "ProductName" "${TITLE}"
 VIAddVersionKey "FileDescription" "${TITLE} 安装程序"
-VIAddVersionKey "FileVersion" "3.2.1"
+VIAddVersionKey "FileVersion" "3.7.1"
 VIAddVersionKey "LegalCopyright" "兰彻"
-BrandingText "ZCode 对话标记 3.2.1"
+BrandingText "ZCode 对话标记 3.7.1"
 !define MUI_WELCOMEPAGE_TITLE "安装 ZCode 对话标记"
 !define MUI_WELCOMEPAGE_TEXT "使用桌面和开始菜单中的 ZCode 图标同时打开应用和标记面板。安装会备份原快捷方式，卸载时还原。$\r$\n$\r$\n安装程序会为当前用户添加登录时启动的等待进程。助手通过本机调试通道连接应用，请仅在可信设备上使用。$\r$\n$\r$\n安装前请先退出旧助手。不会关闭应用或清除标记。"
 !insertmacro MUI_PAGE_WELCOME
@@ -71,18 +71,24 @@ Section
   File "..\桌面版\cdp.mjs"
   File "..\桌面版\标记面板.js"
   File "..\桌面版\保存文档.mjs"
+  File "..\桌面版\截图.mjs"
   SetOutPath "$INSTDIR"
   WriteUninstaller "$INSTDIR\Uninstall.exe"
   WriteRegStr HKCU "${UNKEY}" "DisplayName" "${TITLE}"
-  WriteRegStr HKCU "${UNKEY}" "DisplayVersion" "3.2.1"
+  WriteRegStr HKCU "${UNKEY}" "DisplayVersion" "3.7.1"
   WriteRegStr HKCU "${UNKEY}" "DisplayIcon" "$INSTDIR\ZCodeBookmarks.exe"
   WriteRegStr HKCU "${UNKEY}" "InstallLocation" "$INSTDIR"
   WriteRegStr HKCU "${UNKEY}" "UninstallString" '$\"$INSTDIR\Uninstall.exe$\"'
   WriteRegDWORD HKCU "${UNKEY}" "NoModify" 1
   WriteRegDWORD HKCU "${UNKEY}" "NoRepair" 1
   File "快捷方式.ps1"
+  File "独立启动.ps1"
   StrCpy $2 ""
   ${GetParameters} $0
+  ClearErrors
+  ${GetOptions} "$0" "/KeepEntries" $1
+  IfErrors +2 0
+    Goto install_watch
   ClearErrors
   ${GetOptions} "$0" "/KeepLegacy" $1
   IfErrors +2 0
@@ -96,7 +102,14 @@ Section
     SetErrorLevel 2
     Abort
   ${EndIf}
-  Exec '"$INSTDIR\ZCodeBookmarks.exe" --watch'
+  install_watch:
+  nsExec::ExecToStack '"${PS}" -NoLogo -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "$INSTDIR\独立启动.ps1" -Mode Install'
+  Pop $0
+  Pop $1
+  ${If} $0 != 0
+    DetailPrint "Windows 任务不可用，使用登录启动文件夹。"
+    Exec '"$INSTDIR\ZCodeBookmarks.exe" --watch'
+  ${EndIf}
 SectionEnd
 
 Section "Uninstall"
@@ -110,6 +123,15 @@ Section "Uninstall"
     SetErrorLevel 2
     Abort
   ${EndIf}
+  IfFileExists "$INSTDIR\独立启动.ps1" 0 task_removed
+  nsExec::ExecToStack '"${PS}" -NoLogo -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "$INSTDIR\独立启动.ps1" -Mode Remove'
+  Pop $0
+  Pop $1
+  ${If} $0 != 0
+    DetailPrint "无法确认等待任务已移除。"
+  ${EndIf}
+  Delete "$INSTDIR\独立启动.ps1"
+  task_removed:
   Delete "$INSTDIR\快捷方式.ps1"
   DeleteRegKey HKCU "${UNKEY}"
   Delete "$INSTDIR\ZCodeBookmarks.exe"
@@ -120,6 +142,7 @@ Section "Uninstall"
   Delete "$INSTDIR\桌面版\cdp.mjs"
   Delete "$INSTDIR\桌面版\标记面板.js"
   Delete "$INSTDIR\桌面版\保存文档.mjs"
+  Delete "$INSTDIR\桌面版\截图.mjs"
   Delete "$INSTDIR\桌面版\日志\助手.log"
   Delete "$INSTDIR\桌面版\日志\助手.旧.log"
   RMDir "$INSTDIR\桌面版\日志"

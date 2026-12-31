@@ -37,11 +37,11 @@ try {
         }
         foreach ($size in $sizes) { $icon.Write([IO.File]::ReadAllBytes("$PSScriptRoot\icons\icon$size.png")) }
     } finally { $icon.Dispose() }
-    & "$env:WINDIR\Microsoft.NET\Framework64\v4.0.30319\csc.exe" /nologo /target:winexe "/win32manifest:$PSScriptRoot\Launcher.manifest" /codepage:65001 /optimize+ "/win32icon:$work\bookmark.ico" "/out:$work\ZCodeBookmarks.exe" "$PSScriptRoot\Launcher.cs"
+    & "$env:WINDIR\Microsoft.NET\Framework64\v4.0.30319\csc.exe" /nologo /target:winexe /reference:System.Management.dll "/win32manifest:$PSScriptRoot\Launcher.manifest" /codepage:65001 /optimize+ "/win32icon:$work\bookmark.ico" "/out:$work\ZCodeBookmarks.exe" "$PSScriptRoot\Launcher.cs"
     if ($LASTEXITCODE -ne 0) { throw '启动器编译失败' }
     & "$work\Bin\makensis.exe" /INPUTCHARSET UTF8 /V2 "/DWORK=$work" "/DNODEEXE=$nodeExe" "$PSScriptRoot\Setup.nsi"
     if ($LASTEXITCODE -ne 0) { throw '安装包编译失败' }
-    Get-FileHash "$root\ZCode-Bookmarks-3.2.1-Setup-x64.exe"
+    Get-FileHash "$root\ZCode-Bookmarks-3.7.1-Setup-x64.exe"
 } finally {
     $path = (Resolve-Path -LiteralPath $work).Path
     if ((Split-Path -Parent $path) -eq $root -and (Split-Path -Leaf $path) -match '^\.build-[a-f0-9]{32}$') {

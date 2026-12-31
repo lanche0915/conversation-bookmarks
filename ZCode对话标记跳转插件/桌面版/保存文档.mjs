@@ -39,6 +39,7 @@ const dialog = `
   try {
     $box.Title = '保存对话标记和想法'
     $box.AutoUpgradeEnabled = $true
+    $box.InitialDirectory = [Environment]::GetFolderPath('DesktopDirectory')
     $box.Filter = 'Markdown 文档 (*.md)|*.md'
     $box.DefaultExt = 'md'
     $box.FileName = 'ZCode 标记 ' + (Get-Date -Format 'yyyy-MM-dd HHmmss') + '.md'
@@ -54,15 +55,26 @@ export async function chooseFile() {
   return stdout;
 }
 
-export async function saveMarkdown(markdown, choose = chooseFile) {
+// 仅在本机处理用户名，避免将个人资料写入安装包或注入页面。
+export function redact(text) {
+  const account = process.env.USERNAME;
+  return account && /^[\u3400-\u9fff]{2,6}$/u.test(account)
+    ? text.replaceAll(account, '兰彻') : text;
+}
+
+export async function saveMarkdown(markdown, choose = chooseFile, shots) {
   const file = await choose();
   if (!file) return 'cancel';
-  // 用户名只在当前设备上读取。
-  const account = process.env.USERNAME;
-  if (account && /^[\u3400-\u9fff]{2,6}$/u.test(account)) {
-    markdown = markdown.replaceAll(account, '兰彻');
-  }
   if (!path.isAbsolute(file) || path.extname(file).toLowerCase() !== '.md') return 'extension';
+  markdown = redact(markdown);
+  if (shots && markdown.includes('cbkm-png:')) {
+    const pattern = /^!\[我的截图\]\(cbkm-png:([a-f0-9-]{36}\/CBKM-[a-f0-9-]{36}\.png)\)$/gm;
+    const images = new Map();
+    for (const [,ref] of markdown.matchAll(pattern)) {
+      if (!images.has(ref)) images.set(ref, await shots.image(ref,file));
+    }
+    markdown = markdown.replace(pattern, (_,ref)=>images.get(ref));
+  }
   // 写入成功后再替换，空间不足等错误不会先清空原文件。
   const temp = path.join(path.dirname(file), '.cbkm-' + randomUUID() + '.tmp');
   try {

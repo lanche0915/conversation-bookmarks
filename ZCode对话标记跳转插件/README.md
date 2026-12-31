@@ -1,10 +1,10 @@
-# ZCode 对话标记跳转 3.2.1
+# ZCode 对话标记跳转 3.7.1
 
-[下载 Windows x64 版](https://github.com/lanche0915/conversation-bookmarks/releases/download/v3.2.1/ZCode-Bookmarks-3.2.1-Setup-x64.exe) · [使用说明](./使用说明.md) · [发布说明](https://github.com/lanche0915/conversation-bookmarks/releases/tag/v3.2.1)
+[下载 Windows x64 版](https://github.com/lanche0915/conversation-bookmarks/releases/download/v3.7.1/ZCode-Bookmarks-3.7.1-Setup-x64.exe) · [使用说明](./使用说明.md) · [发布说明](https://github.com/lanche0915/conversation-bookmarks/releases/tag/v3.7.1)
 
 双击桌面上的 **ZCode**。选中文字后，可点「标记」「写想法」或「标记这段」。右侧的颜色圆点可切换七种颜色。拖动 🔖 可改变面板入口的位置，静置一分钟后它会变淡。
 
-安装时自动检查每台显示器的分辨率和 DPI 缩放，不更改系统设置。遇到模糊问题请参阅[显示检查说明](./使用说明.md#安装时的显示检查)。
+安装时自动检查每台显示器的分辨率和 DPI 缩放，不更改系统设置。安装后可在[设置中开启截图](./使用说明.md#截图)，给同一条标记添加多张图片。
 
 只在本次编辑使内容发生变化、仍有标记且设置为「每次退出时询问」时显示退出保存框。点面板顶部「设置」随时切换。助手不会因为缺少调试参数而关闭或重启应用。
 
@@ -25,12 +25,16 @@ pwsh -File .\安装包\构建.ps1
 node .\检验\ZCode检验.mjs --idle
 node .\检验\冷启动检验.mjs
 node .\检验\显示缩放检验.mjs
+node .\检验\截图检验.mjs
+node .\检验\高亮编辑检验.mjs
+node .\检验\折叠持久化检验.mjs
+node .\检验\弹窗层级检验.mjs
 ```
 
 测试使用独立的浏览器目录和模拟对话。冷启动检验用无头浏览器代替客户端。显示缩放检验使用隐藏的退出弹窗，检查 100% 至 300% 的布局和当前屏幕的实际 DPI。
 
-安装包未签名。校验下载文件时，运行 `Get-FileHash .\ZCode-Bookmarks-3.2.1-Setup-x64.exe -Algorithm SHA256`，应与下方一致。
+安装包未签名。校验下载文件时，运行 `Get-FileHash .\ZCode-Bookmarks-3.7.1-Setup-x64.exe -Algorithm SHA256`，应与下方一致。
 
 ```text
-5EF84D2CCDD149B61D8F4D7411292569F268C7C262CACF8C0E39480CA5E39CEE
+2464EA8E859AB2CB009416B590A53ABAA3468F8881B0051F0C75CB8E91547D65
 ```

@@ -2,18 +2,21 @@
 
 [返回兰彻的项目集](https://github.com/lanche0915/projects-of-lanche) · [DeepSeek Harness 插件](https://github.com/lanche0915/dsh-plugin-conversation-bookmarks)
 
-## Windows 版 3.2.1
+## Windows 版 3.7.1
 
 在长对话里选中一句话，记下当时的想法。以后点击摘录就能回到原文，也可以把整组摘录和想法保存成一份 Markdown 笔记。
 
 | Windows x64 客户端 | 安装包 | 说明与源码 |
 | --- | --- | --- |
-| ChatGPT | [下载 ChatGPT 3.2.1 安装包](https://github.com/lanche0915/conversation-bookmarks/releases/download/v3.2.1/ChatGPT-Bookmarks-3.2.1-Setup-x64.exe) | [使用说明](./ChatGPT对话标记跳转插件/使用说明.md) · [项目目录](./ChatGPT对话标记跳转插件/) |
-| ZCode | [下载 ZCode 3.2.1 安装包](https://github.com/lanche0915/conversation-bookmarks/releases/download/v3.2.1/ZCode-Bookmarks-3.2.1-Setup-x64.exe) | [使用说明](./ZCode对话标记跳转插件/使用说明.md) · [项目目录](./ZCode对话标记跳转插件/) |
+| ChatGPT | [下载 ChatGPT 3.7.1 安装包](https://github.com/lanche0915/conversation-bookmarks/releases/download/v3.7.1/ChatGPT-Bookmarks-3.7.1-Setup-x64.exe) | [使用说明](./ChatGPT对话标记跳转插件/使用说明.md) · [项目目录](./ChatGPT对话标记跳转插件/) |
+| ZCode | [下载 ZCode 3.7.1 安装包](https://github.com/lanche0915/conversation-bookmarks/releases/download/v3.7.1/ZCode-Bookmarks-3.7.1-Setup-x64.exe) | [使用说明](./ZCode对话标记跳转插件/使用说明.md) · [项目目录](./ZCode对话标记跳转插件/) |
 
-[3.2.1 发布说明和 SHA-256 校验值](https://github.com/lanche0915/conversation-bookmarks/releases/tag/v3.2.1) · [ChatGPT 浏览器扩展 2.0](./ChatGPT对话标记跳转插件/使用说明.md#网页版) · [反馈问题](https://github.com/lanche0915/conversation-bookmarks/issues)
+[3.7.1 发布说明和 SHA-256 校验值](https://github.com/lanche0915/conversation-bookmarks/releases/tag/v3.7.1) · [ChatGPT 浏览器扩展 2.0](./ChatGPT对话标记跳转插件/使用说明.md#网页版) · [反馈问题](https://github.com/lanche0915/conversation-bookmarks/issues)
 
-### 3.2.1 使用要点
+### 3.7.1 使用要点
+
+- **同一轮回答一起看。** 点击标题就能折叠这轮对话的文字和截图。重新打开面板后，展开状态会保留。
+- **给标记配图。** 在设置中启用截图并选择本地目录，选中文字后点击剪刀即可框选。可以给同一条标记追加多张图，预览时用方向键翻页。导出的 Markdown 引用本机图片，分享时请一并检查图片和路径。
 
 - **选中后再操作。** 「标记」保存选文，「写想法」先标记再打开输入框，「标记这段」保存完整段落。鼠标移过正文时不再出现跟随标签。
 - **七种颜色。** 在选文工具条点颜色圆点切换默认色。在标记面板点条目序号，可以单独改色。

@@ -1,0 +1,216 @@
+// 使用同一临时用户目录，逐次完全关闭和重启模拟客户端。
+import assert from 'node:assert/strict';
+import {spawn} from 'node:child_process';
+import {once} from 'node:events';
+import {existsSync,mkdtempSync,rmSync} from 'node:fs';
+import {tmpdir} from 'node:os';
+import path from 'node:path';
+import {HERE,ROOT,freePort,startServer,newPage,connectBrowser} from './检验基础.mjs';
+import {injectSession,loadScript} from '../桌面版/注入器.mjs';
+
+const z=existsSync(path.join(ROOT,'桌面版/ZCode标记助手.mjs'));
+const key=z?'zcbkmData':'cbkmData';
+const fold=JSON.stringify(key+'.folded');
+const profile=mkdtempSync(path.join(tmpdir(),'cbkm-fold-'));
+const site=await startServer(()=>path.join(HERE,z?'模拟ZCode.html':'模拟桌面版.html'));
+const root='document.getElementById("cbkm-root").shadowRoot';
+const click=(page,selector)=>page.ev(root+'.querySelector('+JSON.stringify(selector)+').click()');
+const state='Array.from('+root+'.querySelectorAll(".cbkm-group"),g=>g.ariaExpanded)';
+const local='JSON.parse(localStorage.getItem('+fold+'))';
+const data='JSON.parse(localStorage.getItem('+JSON.stringify(key)+')).marks';
+const marks=Object.fromEntries(['Alpha','Beta'].map((id,i)=>[id,[{
+  id,mid:id,s:0,e:2,t:100-i,q:'原文',note:'想法'+id,role:'user'
+}]]));
+async function openPanel(cdp,seed=false) {
+  const p=await newPage(cdp,site.base+'/desk?threads=T:3');
+  if(seed) {
+    await p.ev('localStorage.setItem('+JSON.stringify(key)+','+JSON.stringify(JSON.stringify({marks}))+')');
+    await p.ev('sessionStorage.setItem('+fold+',JSON.stringify(["Alpha"]))');
+  } else assert.equal(await p.ev('sessionStorage.getItem('+fold+')'),null);
+  await injectSession(p.session,loadScript());
+  await p.wait('!!document.getElementById("cbkm-root")?.dataset.conv',4000);
+  await click(p,'.cbkm-launcher');
+  await click(p,'.cbkm-all');
+  await p.wait(root+'.querySelectorAll(".cbkm-group").length===2',4000);
+  return p;
+}
+async function run(check) {
+  const port=await freePort();
+  const child=spawn(process.env.CHROME||'C:/Program Files/Google/Chrome/Application/chrome.exe',
+    ['--headless=new','--remote-debugging-port='+port,'--user-data-dir='+profile,
+    '--no-first-run','about:blank'],{windowsHide:true,stdio:'ignore'});
+  const exited=once(child,'exit');
+  let cdp;
+  try {
+    cdp=await connectBrowser(port);
+    await check(cdp);
+  } finally {
+    const timer=setTimeout(()=>child.kill(),6000);
+    try {
+      if(cdp) await cdp.send('Browser.close').catch(()=>{});
+      else child.kill();
+      const [code]=await exited;
+      assert.equal(code,0,'模拟客户端未正常关闭');
+    } finally {clearTimeout(timer);cdp?.close();}
+  }
+}
+try {
+  await run(async cdp=>{
+    const p=await openPanel(cdp,true);
+    assert.deepEqual(await p.ev(state),['false','true']);
+    assert.deepEqual(await p.ev(local),['Alpha']);
+    assert.equal(await p.ev('sessionStorage.getItem('+fold+')'),null);
+    const other=await openPanel(cdp);
+    await click(other,'.cbkm-tasks-bulk');
+    await p.wait(state+'.join()==="true,true"',3000);
+    await click(p,'.cbkm-section:last-child .cbkm-group');
+    await other.wait(state+'.join()==="true,false"',3000);
+    assert.deepEqual(await p.ev(local),['Beta']);
+    await click(p,'.cbkm-tasks-toggle');
+    await other.wait(state+'.length===0',3000);
+    await click(other,'.cbkm-tasks-toggle');
+    await p.wait(state+'.join()==="true,false"',3000);
+    assert.deepEqual(await p.ev(local),['Beta']);
+    assert.deepEqual(await p.ev(data),marks);
+  });
+  console.log('通过旧版迁移、跨窗口折叠同步和标记内容核对');
+  for(const [expected,action] of [
+    [['true','false'],'.cbkm-tasks-bulk'],
+    [['true','true'],'.cbkm-tasks-bulk'],
+    [['false','false'],null]
+  ]) {
+    await run(async cdp=>{
+      const p=await openPanel(cdp);
+      assert.deepEqual(await p.ev(state),expected);
+      if(action) await click(p,action);
+      assert.deepEqual(await p.ev(data),marks);
+    });
+  }
+  console.log('通过三次完全退出重启后分别恢复局部折叠、全部展开、全部折叠');
+  await run(async cdp=>{
+    const p=await newPage(cdp,site.base+'/desk?threads=A:3,B:3');
+    const conv=z?'sess_A':'A';
+    const init=async (p,records)=>{
+      await p.ev('localStorage.setItem('+JSON.stringify(key)+','+JSON.stringify(JSON.stringify(records))+')');
+      await p.ev('localStorage.removeItem('+fold+')');
+      await injectSession(p.session,loadScript());
+      await p.wait('!!document.getElementById("cbkm-root")?.dataset.conv');
+      await click(p,'.cbkm-launcher');
+      await click(p,'.cbkm-all');
+    };
+    const names='Array.from('+root+'.querySelectorAll(".cbkm-folder-name"),n=>n.textContent)';
+    const groups='Array.from('+root+'.querySelectorAll(".cbkm-group-name"),n=>n.textContent)';
+    const disabled='Array.from('+root+'.querySelectorAll(".cbkm-folder-row"),n=>n.disabled)';
+    const project=z?'document.querySelector("[data-project-id=pA]")':'document.querySelector("#project-A")';
+    const label=project+(z?'.dataset.projectName':'.dataset.appActionSidebarProjectLabel');
+    const row=z?'document.querySelector("[data-task-title-copy]")':'document.querySelector("#side-A")';
+    const name=row+(z?'.textContent':'.dataset.threadTitle');
+    await init(p,{marks:{}});
+    assert.deepEqual(await p.ev(disabled),[true,true]);
+    const buttons='Array.from('+root+'.querySelectorAll(".cbkm-category-head button"),b=>b.disabled)';
+    assert.deepEqual(await p.ev('Array.from('+root+'.querySelectorAll(".cbkm-category-title"),b=>b.textContent)'),['项目','任务']);
+    assert.deepEqual(await p.ev(buttons),[false,false,true,true]);
+    await click(p,'.cbkm-projects-toggle');
+    assert.deepEqual(await p.ev(names),[]);
+    await click(p,'.cbkm-projects-bulk');
+    assert.deepEqual(await p.ev(disabled),[true,true]);
+    assert.deepEqual(await p.ev(groups),[]);
+    assert.equal(await p.ev(root+'.querySelector(".cbkm-empty")===null'),true);
+    await p.close();
+    const page=await newPage(cdp,site.base+'/desk?threads=A:3,B:3');
+    const b=z?'document.querySelector("[data-project-id=pB]").dataset.projectName':'document.querySelector("#project-B").dataset.appActionSidebarProjectLabel';
+    await page.ev(label+'='+b+'="01 自定名称";'+name+'="论文阅读"');
+    const records={marks:{[conv]:marks.Alpha,old:marks.Beta},routes:{old:{title:'已收起的任务',project:z?'pA':'project:A',label:'旧项目名'}}};
+    await init(page,records);
+    assert.deepEqual(await page.ev(names),['01 自定名称','01 自定名称']);
+    assert.deepEqual(await page.ev(disabled),[false,true]);
+    assert.deepEqual((await page.ev(groups)).sort(),['论文阅读','已收起的任务'].sort());
+    assert.deepEqual(await page.ev(state),['false','false']);
+    await click(page,'.cbkm-folder-row');
+    await page.ev(label+'="02 研究计划";'+name+'="新标题"');
+    await page.wait(names+'[0]==="02 研究计划"');
+    assert.deepEqual(await page.ev(groups),[]);
+    assert.equal(await page.ev(root+'.querySelector(".cbkm-folder-items").hidden'),true);
+    await click(page,'.cbkm-folder-row');
+    assert.ok((await page.ev(groups)).includes('新标题'));
+    await click(page,'.cbkm-group');
+    assert.equal(await page.ev(root+'.querySelectorAll(".cbkm-item").length'),1);
+    assert.deepEqual(await page.ev(buttons),[false,false,true,true]);
+    await click(page,'.cbkm-projects-toggle');
+    assert.deepEqual(await page.ev(names),[]);
+    await click(page,'.cbkm-projects-toggle');
+    assert.deepEqual(await page.ev(names),['02 研究计划','01 自定名称']);
+    assert.deepEqual(await page.ev(state),['true','false']);
+    await click(page,'.cbkm-projects-bulk');
+    assert.deepEqual(await page.ev(state),['true','true']);
+    await click(page,'.cbkm-projects-bulk');
+    assert.deepEqual(await page.ev(groups),[]);
+    assert.equal(await page.ev(root+'.querySelector(".cbkm-folder-items").hidden'),true);
+    await click(page,'.cbkm-projects-bulk');
+    assert.equal(await page.ev(root+'.querySelectorAll(".cbkm-item").length'),2);
+    // 默认工作区与无项目对话平铺在任务下，其他项目保留自定义名称。
+    await page.ev(label+'="00 Z-code默认工作区"');
+    await page.wait(names+'.length===1 && '+root+'.querySelectorAll(".cbkm-tasks .cbkm-group").length===2');
+    assert.deepEqual(await page.ev(names),['01 自定名称']);
+    assert.deepEqual(await page.ev(buttons),[false,false,false,false]);
+    await click(page,'.cbkm-projects-toggle');
+    assert.deepEqual(await page.ev(names),[]);
+    assert.deepEqual(await page.ev(state),['true','true']);
+    await click(page,'.cbkm-tasks-bulk');
+    assert.deepEqual(await page.ev(state),['false','false']);
+    await click(page,'.cbkm-tasks-toggle');
+    assert.deepEqual(await page.ev(groups),[]);
+    await click(page,'.cbkm-projects-toggle');
+    assert.deepEqual(await page.ev(names),['01 自定名称']);
+    await click(page,'.cbkm-tasks-bulk');
+    assert.deepEqual(await page.ev(state),['true','true']);
+    await page.ev(label+'="默认设置研究"');
+    await page.wait(names+'.length===2 && '+root+'.querySelectorAll(".cbkm-projects .cbkm-group").length===2');
+  });
+  await run(async cdp=>{
+    const id=z?'sess_A':'A', p=await newPage(cdp,site.base+'/desk?threads=A:4,B:1');
+    const mark=(round,i,minute)=>({id:'clip'+i,mid:z?String(2*round):'msg_A-a-'+(round-1),
+      role:'assistant',s:i*5,e:i*5+4,q:'摘录'+i,note:'想法'+i,ask:'相同问题',t:new Date(2026,11,30,19,minute).getTime()});
+    const items=[mark(2,1,37),mark(4,2,45),mark(4,3,45),mark(4,4,46)];
+    const records={marks:{[id]:items},orderTop:{[id]:true}};
+    await p.ev('localStorage.removeItem('+fold+');localStorage.setItem('+JSON.stringify(key)+','+JSON.stringify(JSON.stringify(records))+')');
+    const open=async()=>{
+      if(!z)await p.ev('document.getElementById("side-A").click()');
+      await p.wait('document.getElementById("cbkm-root")?.dataset.conv==='+JSON.stringify(id));
+      await click(p,'.cbkm-launcher');
+      await p.wait(root+'.querySelectorAll(".cbkm-turn-toggle").length===2');
+    };
+    await injectSession(p.session,loadScript());
+    await open();
+    const numbers='Array.from('+root+'.querySelectorAll(".cbkm-num"),b=>b.textContent).join("")';
+    const labels='Array.from('+root+'.querySelectorAll(".cbkm-turn-label"),b=>b.textContent)';
+    const first='.cbkm-turn:first-child .cbkm-turn-toggle', last='.cbkm-turn:last-child .cbkm-turn-toggle';
+    assert.deepEqual(await p.ev(labels),['第 2 轮回答','第 4 轮回答']);
+    assert.equal(await p.ev(root+'.querySelectorAll(".cbkm-turn-ask").length'),2);
+    assert.equal(await p.ev(root+'.querySelector(".cbkm-turn-time").textContent'),'12-30 19:37');
+    assert.deepEqual(await p.ev('Array.from('+root+'.querySelectorAll(".cbkm-turn:last-child .cbkm-meta"),b=>b.textContent.slice(0,11))'),['12-30 19:45','12-30 19:45','12-30 19:46']);
+    assert.equal(await p.ev(numbers),'1234');
+    await click(p,first);
+    assert.equal(await p.ev(numbers),'234');
+    await click(p,last);
+    assert.equal(await p.ev(numbers),'');
+    await click(p,first);
+    assert.equal(await p.ev(numbers),'1');
+    await p.reload();await open();
+    assert.equal(await p.ev(numbers),'1');
+    await click(p,'.cbkm-all');
+    await click(p,'.cbkm-group');
+    assert.equal(await p.ev(numbers),'1');
+    await click(p,'.cbkm-projects-bulk');
+    assert.equal(await p.ev(numbers),'1234');
+    await click(p,first);
+    await click(p,'.cbkm-current');
+    assert.equal(await p.ev(numbers),'234');
+    assert.deepEqual(await p.ev('('+data+')['+JSON.stringify(id)+']'),items);
+  });
+  console.log('通过相同提问分轮、单条和多条折叠、时间、原编号、重载及两种视图同步');
+  console.log('通过空目录、同名项目、旧标记归属、实时改名、四键独立折叠及禁用状态');
+} finally {
+  await site.close();
+  rmSync(profile,{recursive:true,force:true,maxRetries:5,retryDelay:300});
+}

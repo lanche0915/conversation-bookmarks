@@ -1,13 +1,40 @@
 // 注入器.mjs —— 把标记脚本送进 ChatGPT 桌面版的对话页面，并盯着以后新出现的页面
-import { readFileSync } from 'node:fs';
+import { createHash, randomUUID } from 'node:crypto';
+import { createServer } from 'node:net';
+import { join } from 'node:path';
+import { bindShots } from './截图.mjs';
+import { existsSync, readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { bindExport, saveMarkdown } from './保存文档.mjs';
 
+// 管道存在仅表示前台页面有弹层。系统在进程退出时回收，不读写通知开关或对话数据。
+function popupSignal() {
+  const root = process.env.LOCALAPPDATA && join(process.env.LOCALAPPDATA,'BarkSwitch');
+  if (process.platform !== 'win32' || !root || !existsSync(join(root,'BarkSwitch.exe'))) return null;
+  const scope = createHash('sha256').update(root).digest('hex').slice(0,16);
+  const name = '\\\\.\\pipe\\BarkSwitch.Bookmarks.codex.' + scope;
+  let owner, pipe;
+  return (id, open) => {
+    if (open) {
+      owner = id;
+      if (pipe) return;
+      const server = pipe = createServer(socket => socket.destroy());
+      server.on('error', () => { if (pipe === server) pipe = null; });
+      server.listen(name).unref();
+    } else if (!id || owner === id) {
+      owner = null;
+      pipe?.close();
+      pipe = null;
+    }
+  };
+}
+
 export const SCRIPT_PATH = fileURLToPath(new URL('./标记面板.js', import.meta.url));
+const imageKey=randomUUID();
 export const loadScript = (policy = null) => {
   const source = readFileSync(SCRIPT_PATH, 'utf8');
-  return policy ? `((cbkmExitPolicy) => {\n${source}\n})(${JSON.stringify(policy)});` : source;
+  return `((cbkmExitPolicy,cbkmImageKey) => {\n${source}\n})(${JSON.stringify(policy)},${JSON.stringify(imageKey)});`;
 };
 
 // 哪些页面需要注入：桌面版的壳页面（app://-/index.html），以及壳里装载 chatgpt.com 的 webview
@@ -28,7 +55,7 @@ export const isInjected = (session) => session.evaluate(`!!document.getElementBy
 
 // 连上桌面版后：给现有的对话页面注入，并持续盯着新页面（新窗口、新 webview、壳页面重建）
 // 返回 { count(): 已注入的页面数, stop() }
-export async function watchAndInject(cdp, { source = loadScript(), match = DEFAULT_MATCH, log = () => {}, retryMs = 1500, maxAttempts = 12, save = saveMarkdown, policy, setPolicy } = {}) {
+export async function watchAndInject(cdp, { source = loadScript(), match = DEFAULT_MATCH, log = () => {}, retryMs = 1500, maxAttempts = 12, shots, save = md => saveMarkdown(md, undefined, shots), policy, setPolicy } = {}) {
   const sessions = new Map();   // targetId → Session
   const attempts = new Map();   // targetId → 已尝试次数
   const done = new Set();
@@ -36,6 +63,7 @@ export async function watchAndInject(cdp, { source = loadScript(), match = DEFAU
   let stopped = false;
   let closing = false;
   let quitRequested = false;
+  const popup = popupSignal();
   const exitApi = "document.getElementById('cbkm-root')?.cbkmExit";
   async function syncPolicy(sender, id) {
     if (!policy || stopped || !/^[a-z0-9-]{1,48}$/.test(id)) return;
@@ -67,6 +95,7 @@ export async function watchAndInject(cdp, { source = loadScript(), match = DEFAU
       const blocked = states.find(state => state && state !== 'ready');
       if (blocked) return await cancel(blocked);
       stopped = true;
+      popup?.(null, false);
       off();
       await Promise.all([...sessions.values()].map(async session => {
         if (session.scriptId) {
@@ -91,6 +120,7 @@ export async function watchAndInject(cdp, { source = loadScript(), match = DEFAU
         session = await cdp.attach(targetId);
         if (stopped) return;
         await bindExport(session, match, save);
+        if (shots) await bindShots(session, match, shots, sessions, imageKey);
         if (stopped) return;
         session.onEvent(({method, params}) => {
           if (method === 'Runtime.bindingCalled' && params.name === 'cbkmQuitAssistant') quit(session, params.payload);
@@ -107,6 +137,14 @@ export async function watchAndInject(cdp, { source = loadScript(), match = DEFAU
           await session.send('Runtime.addBinding', {name:'cbkmEdited'});
         }
         if (policy && setPolicy) await session.send('Runtime.addBinding', {name:'cbkmExitSetting'});
+        if (popup) {
+          session.onEvent(({method, params}) => {
+            if (stopped || sessions.get(targetId) !== session) return;
+            if (method === 'Runtime.bindingCalled' && params.name === 'cbkmPopup') popup(targetId,params.payload === '1');
+            if (method === 'Page.frameNavigated' && !params.frame.parentId) popup(targetId,false);
+          });
+          await session.send('Runtime.addBinding', {name:'cbkmPopup'});
+        }
         await session.send('Runtime.addBinding', {name:'cbkmQuitAssistant'});
         if (stopped) return;
         sessions.set(targetId, session);
@@ -119,10 +157,12 @@ export async function watchAndInject(cdp, { source = loadScript(), match = DEFAU
       let ok = await isInjected(session);
       for (let i = 0; i < 10 && !ok && !stopped; i++) { await sleep(150); ok = await isInjected(session); }
       if (stopped) return;
+      if (ok && popup && !stopped) await session.evaluate("document.getElementById('cbkm-root')?.cbkmSyncPopup?.()").catch(()=>{});
       if (ok) { done.add(targetId); log(`已注入标记功能：${type} ${shortUrl(url)}`); }
       else throw new Error('脚本没有在页面里跑起来（页面可能还在加载）');
     } catch (e) {
       if (stopped) return;
+      popup?.(targetId,false);
       sessions.delete(targetId);
       const n = (attempts.get(targetId) || 0) + 1;
       attempts.set(targetId, n);
@@ -136,6 +176,7 @@ export async function watchAndInject(cdp, { source = loadScript(), match = DEFAU
   const off = cdp.onEvent((m) => {
     if (m.method === 'Target.targetCreated' || m.method === 'Target.targetInfoChanged') handle(m.params.targetInfo).catch(() => {});
     else if (m.method === 'Target.targetDestroyed' || m.method === 'Target.targetCrashed') {
+      popup?.(m.params.targetId,false);
       done.delete(m.params.targetId);
       sessions.delete(m.params.targetId);
     }
@@ -146,6 +187,6 @@ export async function watchAndInject(cdp, { source = loadScript(), match = DEFAU
     count: () => done.size,
     quitRequested: () => quitRequested,
     targetIds: () => [...done],
-    stop: () => { stopped = true; off(); },
+    stop: () => { stopped = true; popup?.(null,false); off(); },
   };
 }

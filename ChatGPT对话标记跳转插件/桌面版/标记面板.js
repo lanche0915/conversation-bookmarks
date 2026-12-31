@@ -74,6 +74,7 @@
     showHighlight: true,
     panelOpen: false,
     all: false,
+    folded: new Set(),
     pending: null,
     resolved: new Map(),              // 标记 id → { range, el }（当前已渲染出来的高亮）
     elCache: new WeakMap(),           // 消息元素 → Map(标记 id → Range)
@@ -83,6 +84,9 @@
     rev: 0,          // 本地改动计数；和 savedRev 不一致说明还有改动没存盘
     savedRev: 0,
   };
+  // 折叠是独立的本地偏好，不触发编辑、导出或退出保存询问。
+  const foldKey = DATA_KEY + '.folded';
+  const PROJECTS = 'folders:projects', TASKS = 'folders:other';
   const ui = {};
   const lifetime = new AbortController();
   function listen(target, type, handler, options = {}) {
@@ -127,7 +131,7 @@
   function reportChanges(marks) {
     if (!exitPolicy || typeof window.cbkmEdited !== 'function') return;
     const before = safeParse(localStorage.getItem(UNDO_KEY));
-    const entries = groups => Object.values(groups || {}).flat().map(m => [m.id, m.note || '', colorOf(m.color).id])
+    const entries = groups => Object.values(groups || {}).flat().map(m => [m.id, m.note || '', colorOf(m.color).id, m.cuts || [], m.shots || []])
       .sort(([a], [b]) => a < b ? -1 : a > b ? 1 : 0);
     const current = entries(marks);
     const changed = current.length > 0 && before?.id === exitPolicy.id &&
@@ -168,10 +172,11 @@
         else if (merged.has(id) && !equal(before.get(id), m)) {
           // 一扇窗口修正原文位置时，保留另一扇窗口刚输入的想法。
           const prev = before.get(id), target = merged.get(id);
-          for (const key of Object.keys(m)) if (m[key] !== prev[key]) target[key] = m[key];
+          for (const key of Object.keys(m)) if (!equal(m[key],prev[key])) target[key] = m[key];
         }
       }
-      if (merged.size || Object.hasOwn(local.marks, conv)) latest.marks[conv] = [...merged.values()];
+      // 仅浏览未标记的对话时，不把临时空数组写入存储。
+      if (merged.size || (Object.hasOwn(local.marks, conv) && (before.size || Object.hasOwn(latest.marks, conv)))) latest.marks[conv] = [...merged.values()];
       else delete latest.marks[conv];
     }
     return latest;
@@ -252,6 +257,10 @@
       if (orderPos[target] == null && orderPos[key] != null) orderPos[target] = orderPos[key];
       if (route && !routes[target]) routes[target] = route;
       for (const table of [marks, order, orderTop, orderPos, routes]) delete table[key];
+      if (S.folded.delete(key)) {
+        S.folded.add(target);
+        saveFolds();
+      }
       if (S.pending?.conv === key) S.pending.conv = target;
       scheduleSave();
     }
@@ -402,7 +411,7 @@
   }
   // 根据标记里记的原文，在当前消息文本里找回位置
   function resolveOffsets(text, mk) {
-    const len = mk.e - mk.s;
+    const len = mk.cuts?.length ? mk.q.length : mk.e - mk.s;
     if (len <= 0) return null;
     if (mk.s + len <= text.length && text.substr(mk.s, mk.q.length) === mk.q) return [mk.s, mk.e];
     const i = findBest(text, mk.q, mk.pre);
@@ -414,8 +423,9 @@
     if (j >= 0) {
       const s = map[j];
       const e = map[j + nq.length - 1] + 1;
-      return [s, Math.min(Math.max(e, s + len), text.length)];
+      return [s, Math.min(mk.cuts?.length ? e : Math.max(e, s + len), text.length)];
     }
+    if (mk.cuts?.length) return null;
     const head = nq.slice(0, 24);
     if (head.length >= 8) {
       const k = out.indexOf(head);
@@ -456,7 +466,7 @@
     const last = S.data.orderPos[conv];
     const changed = mergeOrder(orderOf(conv), cur, frac, last);
     // 翻到过对话最顶部（或整个对话一屏就放得下），才算数得清「这是第几轮回答」
-    if (!S.data.orderTop[conv] && (!scrollable || sc.scrollTop <= 4)) { S.data.orderTop[conv] = true; scheduleSave(); }
+    if (!S.data.orderTop[conv] && (!scrollable || sc.scrollTop <= 4) && atFirstTurn(sc)) { S.data.orderTop[conv] = true; scheduleSave(); }
     if (changed || typeof last !== 'number' || Math.abs(last - frac) > 0.05) {
       S.data.orderPos[conv] = frac;
       scheduleSave();
@@ -541,10 +551,125 @@
     }
     return document.scrollingElement || document.documentElement;
   }
-  function scrollByTo(elOrRect) {
-    const sc = getScroller();
-    const top = elOrRect.getBoundingClientRect ? elOrRect.getBoundingClientRect().top : elOrRect.top;
-    sc.scrollTo({ top: sc.scrollTop + top - sc.getBoundingClientRect().top - sc.clientHeight * 0.3, behavior: 'instant' });
+  // 滚动位置归零时，虚拟列表可能仍在渲染末尾几轮。两类跳转共用加载和取消逻辑。
+  let navigation = null;
+  const ownWheels = new WeakSet();
+  function startNavigation(conv) {
+    navigation?.stop();
+    const controller = new AbortController();
+    const stop = () => controller.abort();
+    const interrupt = e => { if (!ownWheels.has(e)) stop(); };
+    const options = {capture:true,passive:true,signal:controller.signal};
+    for (const type of ['wheel','pointerdown','touchstart','keydown']) window.addEventListener(type,interrupt,options);
+    lifetime.signal.addEventListener('abort',stop,{once:true});
+    const nav = {stop, conv, until:Date.now()+60000,
+      active:()=> !controller.signal.aborted && S.loaded && currentConvId() === conv,
+      done:()=>{
+        lifetime.signal.removeEventListener('abort',stop);
+        stop();
+        if (navigation === nav) {
+          navigation = null;
+          delete ui.host.dataset.busy;
+          if (['正在翻找这段原文…','正在加载更早的消息…'].includes(ui.toast.textContent)) ui.toast.style.display = 'none';
+        }
+      }
+    };
+    navigation = nav;
+    ui.host.dataset.busy = '1';
+    return nav;
+  }
+  function timeline() {
+    return firstVisible('[data-app-action-timeline-scroll]') || firstVisible('[data-mcp-app-scroll-host]') ||
+      (getMessages().length ? getScroller() : null);
+  }
+  function viewport(sc) {
+    const top = sc === document.scrollingElement ? 0 : sc.getBoundingClientRect().top;
+    return {top, bottom:top+sc.clientHeight};
+  }
+  // 只发给目标时间线的滚轮通知，用于解除跟随最新消息并触发按需载入。
+  // 合成滚轮本身不会改变浏览器滚动位置，仍需显式滚动。
+  function wheelIntent(sc,dir) {
+    const rect = sc.getBoundingClientRect();
+    const e = new WheelEvent('wheel',{bubbles:true,cancelable:true,composed:true,
+      clientX:rect.left+sc.clientWidth/2,clientY:viewport(sc).top+sc.clientHeight/2,
+      deltaY:dir*Math.min(360,Math.max(80,sc.clientHeight/2))});
+    ownWheels.add(e);
+    sc.dispatchEvent(e);
+  }
+  function moveTimeline(sc,top,notify=false) {
+    const dest = clamp(top,0,Math.max(0,sc.scrollHeight-sc.clientHeight));
+    if (notify) wheelIntent(sc,dest <= sc.scrollTop ? -1 : 1);
+    sc.scrollTo({top:dest,behavior:'instant'});
+    if (notify || document.hidden) sc.dispatchEvent(new Event('scroll'));
+  }
+  function historyState(sc) {
+    const view = viewport(sc);
+    const first = sc.querySelector('[data-virtualized-turn]') || sc.querySelector('[data-history-message-id],article[data-turn],[data-message-author-role]');
+    const rect = first?.getBoundingClientRect();
+    const index = first?.dataset.turnIndex;
+    const pending = Array.from(sc.querySelectorAll('[role="progressbar"],[aria-busy="true"],.animate-spin,[data-loading-older="true"]'))
+      .some(node=>{
+        const r = node.getBoundingClientRect();
+        return r.height > 0 && r.width > 0 && r.bottom >= view.top && r.top < view.top+90 &&
+          !node.closest('[data-virtualized-turn]');
+      });
+    const loading = sc.dataset.loadingOlder === 'true' || sc.getAttribute('aria-busy') === 'true' || pending;
+    const more = Number(sc.dataset.totalRowCount) > Number(sc.dataset.windowRowCount);
+    const content = first && (first.matches('[data-history-message-id],article[data-turn],[data-message-author-role]') ? first : first.querySelector('[data-history-message-id],article[data-turn],[data-message-author-role]'));
+    const mounted = content && isVisible(content) && rect && rect.height > 0 && rect.top < view.bottom && rect.bottom > view.top && !(Number(index)>0);
+    const key = [sc.scrollHeight,sc.dataset.windowRowCount,sc.dataset.renderUnitCount,index,
+      first?.dataset.rowId,first?.querySelector('[data-history-message-id]')?.dataset.historyMessageId].join('/');
+    return {loading,more,mounted,key};
+  }
+  function atFirstTurn(sc) {
+    const state = historyState(sc);
+    return state.mounted && !state.loading && !state.more;
+  }
+  async function reachStart(nav,mid) {
+    let last = '', stable = 0, lastKick = 0, progress = Date.now(), attempts = 0;
+    const started = Date.now();
+    while (nav.active() && Date.now() < nav.until) {
+      const sc = timeline();
+      if (!sc) return false;
+      const now = Date.now();
+      const {loading,more,mounted,key} = historyState(sc);
+      if (mid && !loading && findMessage(mid)) return true;
+      if (last !== key) { last = key; progress = now; stable = 0; attempts = 0; }
+      if (!mid && now-started > 1500 && ui.toast.textContent !== '正在加载更早的消息…') toast('正在加载更早的消息…',true);
+      if (sc.scrollTop <= 1 && mounted && !loading && !more) {
+        if (!stable) stable = now;
+        if (now-stable >= 700) { fullRefresh(); return true; }
+      } else {
+        stable = 0;
+        if (now-progress > 10000) return false;
+        if ((!loading && sc.scrollTop > 1) || now-lastKick > (loading ? 1750 : 650)) {
+          lastKick = now;
+          // 部分列表只在从下方经过顶部阈值时请求上一页，避免反复写入同一个 0。
+          if (sc.scrollTop <= 1 && attempts++ > 0 && !loading) {
+            moveTimeline(sc,Math.min(280,sc.clientHeight*0.45));
+            await sleep(90);
+            if (!nav.active()) return false;
+            if (timeline() !== sc) continue;
+          }
+          moveTimeline(sc,0,true);
+          wheelIntent(sc,-1);
+        }
+      }
+      await sleep(100);
+    }
+    return false;
+  }
+  async function jumpToStart() {
+    if (!timeline()) { toast('请先打开一段对话'); return; }
+    S.locating = false;
+    cancelJump();
+    setPanel(false);
+    hideSelPop();
+    clearFlash();
+    const nav = startNavigation(currentConvId());
+    try {
+      if (!await reachStart(nav) && nav.active()) toast('尚未加载到第一轮，点击回顶可重试');
+    } finally { nav.done(); }
   }
   function waitRender(maxMs = 600) {
     return new Promise((resolve) => {
@@ -571,96 +696,143 @@
     if (min > ti) return { dir: -1, dist: min - ti };
     return { dir: 0, dist: 0 };
   }
-  // 目标消息不在 DOM 里：先按记录的位置比例跳，再按顺序表分段搜寻
-  async function seekMessage(mk, conv) {
-    const sc = getScroller();
+  // 旧比例在追加消息后会失准。先试记录位置，早期标记从已加载的首轮向下找。
+  async function seekMessage(mk,nav) {
+    let sc = timeline() || getScroller();
     if (!sc) return null;
-    const maxScroll = () => sc.scrollHeight - sc.clientHeight;
-    if (typeof mk.frac === 'number' && maxScroll() > 0) {
-      sc.scrollTo({ top: mk.frac * maxScroll(), behavior: 'instant' });
-      await waitRender(700);
-      const m = findMessage(mk.mid);
-      if (m) return m;
+    const hasPosition = Number.isFinite(mk.frac);
+    const index = orderOf(nav.conv).findIndex(m=>m.id === mk.mid);
+    const early = (hasPosition && mk.frac < 0.12) || (index >= 0 && index < 12);
+    if (hasPosition && sc.scrollHeight > sc.clientHeight) {
+      moveTimeline(sc,mk.frac*(sc.scrollHeight-sc.clientHeight),true);
+      await waitRender(450);
+      if (!nav.active()) return null;
+      const found = findMessage(mk.mid);
+      if (found) return found;
     }
-    let lastDir = 0;
-    const hits = { up: 0, down: 0 };   // 顶、底各撞到几次
-    // 以实际内容高度估算最多往返两次的搜索步数，不用固定轮数截断很长的对话。
-    const steps = Math.ceil(4 * sc.scrollHeight / Math.max(sc.clientHeight, 1)) + 12;
-    for (let i = 0; i < steps; i++) {
-      if (!S.loaded || currentConvId() !== conv) return null;
-      observeOrder();                       // 把这一步新渲染出来的消息记入顺序表
-      const { dir: d, dist } = directionOf(mk.mid);
-      let dir = d;
-      if (dir === 0) dir = lastDir || (typeof mk.frac === 'number' && mk.frac * maxScroll() > sc.scrollTop ? 1 : -1);
-      // 某一边已经确认到头了，就只可能往另一边找；两边都到头则放弃
-      if (dir < 0 && hits.up) dir = 1;
-      if (dir > 0 && hits.down) dir = -1;
-      if (dir < 0 ? hits.up : hits.down) break;
-      // 离得远就迈大步（按平均每条消息的高度估），相邻时走小步，避免跨过去
-      const avg = orderOf(S.conv).length ? sc.scrollHeight / orderOf(S.conv).length : 0;
-      const step = clamp(dist * avg, sc.clientHeight * 0.8, sc.clientHeight * 6);
-      const before = sc.scrollTop;
-      sc.scrollTo({ top: before + dir * step, behavior: 'instant' });
-      lastDir = dir;
-      await waitRender(500);
-      let m = findMessage(mk.mid);
-      if (m) return m;
-      if (Math.abs(sc.scrollTop - before) < 2) {
-        // 撞到顶或底了：旧内容可能是滚过去才懒加载的，等一下
-        const h = sc.scrollHeight;
-        await sleep(1200);
-        m = findMessage(mk.mid);
-        if (m) return m;
-        if (sc.scrollHeight !== h) continue;       // 等到了新内容，继续同方向
-        const edge = dir < 0 ? 'up' : 'down';
-        if (++hits[edge] >= 2) break;
-        lastDir = -dir;                            // 掉头
+    let fromStart = false, dir = 0, lastStep = 0, switches = 0, bottomHits = 0;
+    let needStart = early;
+    while (nav.active() && Date.now() < nav.until) {
+      sc = timeline() || getScroller();
+      if (!sc) break;
+      const found = findMessage(mk.mid);
+      if (found) return found;
+      if (needStart || (!fromStart && sc.scrollTop <= 1)) {
+        if (!await reachStart(nav,mk.mid)) { nav.incomplete = true; break; }
+        if (!nav.active()) break;
+        const mounted = findMessage(mk.mid);
+        if (mounted) return mounted;
+        fromStart = true;
+        needStart = false;
+        dir = 1;
+        lastStep = 0;
+        bottomHits = 0;
+        continue;
       }
-    }
-    return findMessage(mk.mid);
-  }
-  async function locate(mk) {
-    if (S.locating) return false;
-    const conv = S.conv;
-    S.locating = true;
-    ui.host.dataset.busy = '1';
-    try {
-      let m = findMessage(mk.mid);
-      if (!m) { toast('正在翻找这段原文…', true); m = await seekMessage(mk, conv); }
-      if (!S.loaded || currentConvId() !== conv) return false;
-      if (!m) { toast('没找到这段原文所在的对话，可能已被删除'); return false; }
-      scrollByTo(m.el);
-      await waitRender(400);
-      if (!S.loaded || currentConvId() !== conv) return false;
-      m = findMessage(mk.mid) || m;
-      let range = resolveMarkOn(m.el, mk);
-      for (let i = 0; i < 4 && !range; i++) { await sleep(150); range = resolveMarkOn(m.el, mk); }
-      if (!S.loaded) return false;
-      let fallback = null;   // 原文对不上时：按原来的字符位置就近找，并高亮它所在的段落
-      if (range) {
-        scrollByTo(range.getBoundingClientRect());
-        await waitRender(300);
-        const m2 = findMessage(mk.mid);
-        if (m2) range = resolveMarkOn(m2.el, mk) || range;
-      } else {
-        const approx = approxRange(m.el, mk);
-        if (approx) {
-          scrollByTo(approx.getBoundingClientRect());
-          await waitRender(300);
-          const m2 = findMessage(mk.mid) || m;
-          range = resolveMarkOn(m2.el, mk);
-          const block = approx.startContainer.parentElement;
-          if (block && m2.el.contains(block)) fallback = wholeRange(block);
+      if (sc.dataset.loadingOlder === 'true') {
+        if (!fromStart) needStart = true;
+        else await sleep(100);
+        continue;
+      }
+      observeOrder();
+      const {dir:hint,dist} = directionOf(mk.mid);
+      let next = hint || dir || -1;
+      // 在顶部向下检查时，即使顺序缓存不全也不反复跳回顶部。
+      if (fromStart && sc.scrollTop <= 1) next = 1;
+      if (dir && next !== dir) switches++;
+      if (switches > 5 && !fromStart) { needStart = true; continue; }
+      if (switches > 5) next = 1;
+      const height = Math.max(1,sc.clientHeight);
+      const avg = sc.scrollHeight/Math.max(1,orderOf(nav.conv).length);
+      let step = clamp(dist*avg,height*0.76,height*5);
+      if (fromStart || switches) step = Math.min(step, height*0.82);
+      if (lastStep && next !== dir) step = Math.max(height*0.45, Math.min(step,lastStep/2));
+      const before = sc.scrollTop;
+      if (next < 0 && before <= step && !fromStart) { needStart = true; continue; }
+      if (next > 0 && before+sc.clientHeight >= sc.scrollHeight-1) {
+        if (++bottomHits >= 2) {
+          if (fromStart) break;
+          needStart = true;
+        }
+        await sleep(180);
+        continue;
+      }
+      bottomHits = 0;
+      moveTimeline(sc,before+next*step,dir !== next);
+      dir = next; lastStep = step;
+      await waitRender(320);
+      if (!nav.active()) break;
+      if (Math.abs(sc.scrollTop-before) < 1 && !findMessage(mk.mid)) {
+        if (!fromStart) needStart = true;
+        else {
+          moveTimeline(sc,before+height*0.65,true);
+          await sleep(140);
         }
       }
-      if (!S.loaded || currentConvId() !== conv) return false;
-      flash(range || fallback || wholeRange(m.el), mk.color);
+    }
+    if (Date.now() >= nav.until) nav.incomplete = true;
+    return nav.active() ? findMessage(mk.mid) : null;
+  }
+
+  async function locate(mk) {
+    const nav = startNavigation(S.conv);
+    S.locating = true;
+    delete ui.host.dataset.located;
+    try {
+      let m = findMessage(mk.mid);
+      if (!m) { toast('正在翻找这段原文…',true); m = await seekMessage(mk,nav); }
+      if (!nav.active()) return false;
+      if (!m) {
+        toast(nav.incomplete ? '历史消息尚未加载完，请稍后重试' : '当前对话中没有找到标记的原文');
+        return false;
+      }
+      let range, target, fallback, settled = false;
+      // 列表可能在高度测量后重建消息。每次都取当前节点，连续两次看见目标才闪烁。
+      let steady = 0, lastY = null;
+      for (let pass=0;pass<14 && nav.active();pass++) {
+        m = findMessage(mk.mid);
+        if (!m) {
+          steady = 0;
+          if (pass === 4) await seekMessage(mk,nav);
+          else await sleep(100);
+          continue;
+        }
+        range = resolveMarkOn(m.el,mk);
+        if (!range && pass < 4) { await sleep(130); continue; }
+        const approx = !range && approxRange(m.el,mk);
+        const block = approx?.startContainer?.parentElement;
+        fallback = !range && (block && m.el.contains(block) ? wholeRange(block) : wholeRange(m.el));
+        target = range ? (visibleRanges(m.el,mk,range)[0] || range) : (approx || fallback);
+        const sc = timeline() || getScroller();
+        const view = viewport(sc);
+        const rect = target.getBoundingClientRect();
+        const y = rect.top-view.top;
+        const visible = rect.height > 0 && rect.bottom > view.top && rect.top < view.bottom &&
+          (y >= -2 || (sc.scrollTop <= 1 && rect.bottom > view.top));
+        if (pass === 0 || !visible || (lastY !== null && Math.abs(y-lastY)>6)) {
+          moveTimeline(sc,sc.scrollTop+y-sc.clientHeight*0.3,pass===0);
+          steady = 0;
+        } else if (++steady >= 2) { settled = true; break; }
+        lastY = y;
+        await waitRender(300);
+      }
+      if (!nav.active()) return false;
+      if (!settled || !m?.el.isConnected || !target?.startContainer.isConnected) {
+        toast('原文位置仍在变化，请稍后重试');
+        return false;
+      }
+      if (mk.shots?.length) {
+        clearFlash();
+      } else if (range && mk.cuts?.length) {
+        const parts = visibleRanges(m.el,mk,range);
+        if (parts.length) flash(parts[0],mk.color,parts);
+      } else if (!mk.cuts?.length) flash(range || fallback,mk.color);
       toast(range ? '已定位到标记的原文' : '已跳到原文原来的位置（原文有改动，未能精确高亮）');
       ui.host.dataset.located = mk.id;
       return true;
     } finally {
-      S.locating = false;
-      delete ui.host.dataset.busy;
+      if (navigation === nav) S.locating = false;
+      nav.done();
     }
   }
   function wholeRange(el) {
@@ -680,11 +852,11 @@
     clearTimeout(flashT2);
     for (const c of COLORS) { HL?.delete(c.flash); HL?.delete(c.soft); }
   }
-  function flash(range, id) {
+  function flash(range, id, parts = [range]) {
     if (!HL || !HAS_HIGHLIGHT) return;
     clearFlash();
     const c = colorOf(id);
-    const highlight = new Highlight(range);
+    const highlight = new Highlight(...parts);
     highlight.priority = 1;
     HL.set(c.flash, highlight);
     flashT1 = setTimeout(() => {
@@ -705,13 +877,19 @@
         const m = idx.get(mk.mid);
         if (!m || isStreamed(m.el)) continue;
         const range = resolveMarkOn(m.el, mk);
-        if (range) live.set(mk.id, { range, el: m.el, color: colorOf(mk.color) });
+        if (range) {
+          const parts = visibleRanges(m.el,mk,range);
+          if (parts.length) live.set(mk.id,{range:parts[0],parts,el:m.el,color:colorOf(mk.color),hasShots:!!mk.shots?.length});
+        }
       }
     }
     S.resolved = live;
     if (HL && HAS_HIGHLIGHT) {
       const ranges = new Map(COLORS.map(c => [c, []]));
-      for (const info of live.values()) ranges.get(info.color).push(info.range);
+      // 截图标记保留定位和序号，原文不着色。
+      for (const [id,info] of live) {
+        if (!info.hasShots && id!==ui.shotJob?.mk?.id) ranges.get(info.color).push(...info.parts);
+      }
       for (const [c, group] of ranges) {
         if (group.length) HL.set(c.mark, new Highlight(...group));
         else HL.delete(c.mark);
@@ -732,7 +910,7 @@
     observeOrder();
     refreshHighlights();
   }
-  function addMark(msg, range) {
+  function prepareMark(msg, range, forShot=false) {
     checkConv();
     if (!isVisible(msg.el) || !msg.el.contains(range.commonAncestorContainer)) return;
     const root = msg.el;
@@ -741,13 +919,24 @@
       pointOffset(root, range.endContainer, range.endOffset));
     if (!(e > s)) { toast('这段选不了，换个选法试试'); return null; }
     const list = marksOf(S.conv);
+    let exact=null, containing=null, shortest=Infinity;
     for (const mark of list) {
       if (mark.mid !== msg.id) continue;
       const bounds = resolveOffsets(text, mark);
       if (!bounds) continue;
       const [start, end] = trimBounds(text, ...bounds);
-      if (start === s && end === e) { toast('这段已经标记过了'); return mark; }
+      if (start === s && end === e) {
+        if (!forShot || mark.shots?.length) return mark;
+        exact=mark;
+      }
+      // 只按同一消息里的实际位置匹配。嵌套截图以完整包含选文的最小范围为准。
+      if (forShot && mark.shots?.length && start<=s && e<=end && end-start<shortest &&
+          alignQuote(mark,text.slice(start,end))) {
+        containing=mark;
+        shortest=end-start;
+      }
     }
+    if (containing || exact) return containing || exact;
     // 这条回答对应的提问（往前最近的一条用户消息），面板里用它帮人认出是哪一轮
     function askFor(m) {
       if (m.role === 'user') return null;
@@ -762,6 +951,13 @@
     const sc = getScroller();
     const frac = sc && sc.scrollHeight > sc.clientHeight ? sc.scrollTop / (sc.scrollHeight - sc.clientHeight) : 0;
     const mk = { id: uid(), color: currentColor().id, mid: msg.id, role: msg.role, s, e, q: quote, pre: text.slice(Math.max(0, s - 30), s), t: Date.now(), frac: Math.round(frac * 1000) / 1000, ask: askFor(msg) };
+    return mk;
+  }
+  function addMark(msg, range) {
+    const mk = prepareMark(msg,range);
+    if (!mk) return;
+    const list = marksOf(S.conv);
+    if (list.includes(mk)) { toast('这段已经标记过了'); return mk; }
     if (!saveBeforeEdit()) return;
     list.push(mk);
     rememberRoute();
@@ -775,7 +971,218 @@
     while (end > start && /\s/.test(text[end - 1])) end--;
     return [start, end];
   }
+  // q 和原文定位保持完整。cuts 保存相对于 q 的半开区间，便于跨重载、跨窗口恢复。
+  function excerpt(mk, text = mk.q) {
+    let prev = 0, out = '';
+    for (const [a,b] of mk.cuts || []) {
+      out += text.slice(prev,a) + '…';
+      prev = b;
+    }
+    return out + text.slice(prev);
+  }
+  function combineCuts(cuts, a, b) {
+    const merged = [];
+    for (const [left,right] of [...(cuts || []),[a,b]].sort((x,y)=>x[0]-y[0])) {
+      const last = merged.at(-1);
+      if (last && last[1] >= left) last[1] = Math.max(last[1],right);
+      else merged.push([left,right]);
+    }
+    return merged;
+  }
+  // 页面重排若改变空白，按非空字符的位置双向换算，避免把省略挪到别的字上。
+  function alignQuote(mk, text) {
+    if (text === mk.q) return {toPage:i=>i, toQuote:i=>i};
+    const src = normalizeWithMap(mk.q), dst = normalizeWithMap(text);
+    if (src.out !== dst.out || !src.out) return null;
+    const map = (from,to,limit) => (i,end) => {
+      if (i <= 0) return 0;
+      const k = from.findIndex(n => n >= i);
+      if (k < 0) return limit;
+      return end && k ? to[k-1]+1 : to[k];
+    };
+    return {toPage:map(src.map,dst.map,text.length), toQuote:map(dst.map,src.map,mk.q.length)};
+  }
+  function visibleRanges(el,mk,range) {
+    if (!mk.cuts?.length) return [range];
+    const start = pointOffset(el,range.startContainer,range.startOffset);
+    const end = pointOffset(el,range.endContainer,range.endOffset);
+    const text = rootText(el).slice(start,end);
+    const match = alignQuote(mk,text);
+    if (!match) return [];
+    const pieces = [];
+    let prev = 0;
+    for (const [a,b] of [...mk.cuts,[mk.q.length,mk.q.length]]) {
+      const left = match.toPage(prev,false), right = match.toPage(a,true);
+      if (left < right && text.slice(left,right).trim()) {
+        const part = offsetsToRange(el,start+left,start+right);
+        if (part) pieces.push(part);
+      }
+      prev = b;
+    }
+    return pieces;
+  }
+  function selectedMark(msg,range) {
+    if (!S.showHighlight || !HAS_HIGHLIGHT) return null;
+    const el = msg.el, text = rootText(el);
+    const [s,e] = trimBounds(text,pointOffset(el,range.startContainer,range.startOffset),
+      pointOffset(el,range.endContainer,range.endOffset));
+    if (e <= s) return null;
+    let best = null;
+    for (const mk of uniqueMarks(S.conv)) {
+      if (mk.mid !== msg.id || !S.resolved.has(mk.id)) continue;
+      const full = resolveMarkOn(el,mk);
+      if (!full) continue;
+      const left = pointOffset(el,full.startContainer,full.startOffset);
+      const right = pointOffset(el,full.endContainer,full.endOffset);
+      if (s < left || e > right) continue;
+      const raw = text.slice(left,right);
+      const legacy = mk.q.length === LEGACY_QUOTE_LIMIT && raw.length > mk.q.length && raw.startsWith(mk.q);
+      const quote = legacy ? raw : mk.q;
+      const match = alignQuote({q:quote},raw);
+      if (!match) continue;
+      const a = match.toQuote(s-left,false), b = match.toQuote(e-left,true);
+      if (a >= b || mk.cuts?.some(([x,y])=> x <= a && y >= b)) continue;
+      const cuts = combineCuts(mk.cuts,a,b);
+      // 同一选区落在多条标记内时，优先处理范围最小的一条。
+      if (!best || quote.length < best.quote.length) best = {mk,quote,cuts};
+    }
+    return best;
+  }
+  function editHighlight(selection,remove) {
+    const {msg,range,hit} = selection;
+    const current = selectedMark(msg,range);
+    if (!hit || current?.mk.id !== hit.mk.id || JSON.stringify(current.cuts) !== JSON.stringify(hit.cuts)) {
+      toast('标记有变化，请重新选中'); return;
+    }
+    const {mk,quote,cuts} = current;
+    window.getSelection()?.removeAllRanges();
+    clearFlash();
+    if (remove) { removeMark(S.conv,mk); return; }
+    const remaining = [...cuts,[quote.length,quote.length]].some(([a],i)=>
+      quote.slice(i ? cuts[i-1][1] : 0,a).trim());
+    if (!remaining) {
+      toast('已选中整条，请用取消高亮删除'); return;
+    }
+    if (!saveBeforeEdit()) return;
+    const key = markKey(mk);
+    for (const entry of marksOf(S.conv)) {
+      if (markKey(entry) === key) { entry.q = quote; entry.cuts = cuts; }
+    }
+    saveEdit();
+    fullRefresh();
+    toast('已省略选中的文字');
+  }
+
+  function screenshotRefs(marks) {
+    return new Set(marks.flatMap(m=>Array.isArray(m.shots)?m.shots:[]));
+  }
+  function closeDelete() {
+    const job=ui.removal;
+    if (!job) return;
+    clearTimeout(job.timer);
+    ui.removal=null;
+    ui.skipDialogKey=performance.now()+300;
+    job.dialog.close();
+    job.dialog.remove();
+  }
+  function didRemove(id,result) {
+    const job=ui.removal;
+    if (!job || job.id!==id) return;
+    closeDelete();
+    if (result?.error) toast('未能完成删除，请检查截图文件夹和写入权限');
+    else if (result?.missing) toast('已删除标记及可用原图，另有 '+result.missing+' 张原图未找到');
+    else toast(job.message+'，已删除 '+job.refs.length+' 张截图');
+  }
+  async function commitRemoval(id) {
+    const job=ui.removal;
+    if (!job || job.id!==id || !job.sent || job.committing) return false;
+    job.committing=true;
+    // 只允许提交确认框里显示的这一批，等待期间其他窗口新增的内容不能被覆盖。
+    if (job.snapshot!==localStorage.getItem(DATA_KEY) || !saveBeforeEdit()) return false;
+    const before=structuredClone(S.data);
+    const undo=exitPolicy && safeParse(localStorage.getItem(UNDO_KEY));
+    const recoverable=screenshotRefs(Object.values(undo?.marks||{}).flat());
+    for (const conv of job.groups) {
+      const marks=S.data.marks[conv] || [];
+      const kept=marks.filter(m=>!job.ids.has(m.id));
+      if (kept.length===marks.length) continue;
+      S.data.marks[conv]=kept;
+      if (!kept.length) delete S.data.routes[conv];
+    }
+    reportEdit=true;
+    scheduleSave();
+    if (!await saveNow()) {
+      S.data=before;
+      reportEdit=false;
+      scheduleSave();
+      fullRefresh();
+      return false;
+    }
+    fullRefresh();
+    return {ok:true,undo:job.refs.filter(ref=>recoverable.has(ref))};
+  }
+  function confirmImages(groups,one=null) {
+    if (ui.removal) return true;
+    const chosen=groups.flatMap(conv=>marksOf(conv).filter(m=>!one||markKey(m)===markKey(one)));
+    const refs=screenshotRefs(chosen);
+    if (!refs.size) return false;
+    const ids=new Set(chosen.map(m=>m.id));
+    const selected=new Set(chosen);
+    for (const ref of screenshotRefs(Object.values(S.data.marks).flat().filter(m=>!selected.has(m)))) refs.delete(ref);
+    if (!refs.size) return false;
+    closeEditor();
+    closePalette();
+    const message=one?'已删除这个标记':S.all?'已清空所有对话的标记':'已清空本对话的标记';
+    const dialog=h('dialog','cbkm-delete-confirm');
+    const title=one?'删除这条标记？':S.all?'清空全部对话的标记？':'清空当前对话的标记？';
+    dialog.setAttribute('aria-label',title);
+    const actions=h('div','cbkm-delete-actions');
+    const cancel=h('button','cbkm-delete-cancel','取消');
+    const keep=h('button','cbkm-delete-only','仅删标记');
+    const remove=h('button','cbkm-delete-images','同时删除原图');
+    actions.append(cancel,keep,remove);
+    dialog.append(h('strong','',title),h('p','',chosen.length+' 条标记关联了 '+refs.size+' 张截图。若同时删除原图，引用它们的 Markdown 文档将无法显示这些图片。'),actions);
+    const job=ui.removal={dialog,refs:[...refs],groups,ids,message,id:'erase-'+uid()};
+    const dismiss=()=>{if(!job.started) closeDelete();};
+    cancel.onclick=dismiss;
+    dialog.oncancel=e=>{e.preventDefault();dismiss();};
+    dialog.onclick=e=>{if(e.target===dialog) {
+      const r=dialog.getBoundingClientRect();
+      if(e.clientX<r.left||e.clientX>r.right||e.clientY<r.top||e.clientY>r.bottom)dismiss();
+    }};
+    const act=async(e,withImages)=>{
+      if (!e.isTrusted || job.started || ui.removal!==job) return;
+      job.started=true;
+      for (const btn of actions.children) btn.disabled=true;
+      if (!await saveNow()) {closeDelete();return;}
+      job.snapshot=localStorage.getItem(DATA_KEY);
+      const live=decode(job.snapshot).marks;
+      const targets=groups.flatMap(conv=>(live[conv] || []).filter(m=>ids.has(m.id)));
+      const targetSet=new Set(targets);
+      const now=screenshotRefs(targets);
+      for (const ref of screenshotRefs(Object.values(live).flat().filter(m=>!targetSet.has(m)))) now.delete(ref);
+      if (now.size!==refs.size || job.refs.some(ref=>!now.has(ref)) || targets.length!==chosen.length) {
+        closeDelete();toast('标记已变化，请重新确认');return;
+      }
+      if (!withImages) {
+        job.sent=true;
+        const ok=await commitRemoval(job.id);
+        closeDelete();
+        toast(ok?message+'，已保留截图':'保存失败，标记未删除');
+        return;
+      }
+      remove.textContent='正在删除…';
+      job.timer=setTimeout(()=>{if(ui.removal===job && !job.sent)didRemove(job.id,{error:true});},8000);
+      try {window.cbkmScreenshot(job.id);} catch {didRemove(job.id,{error:true});}
+    };
+    keep.onclick=e=>act(e,false);
+    remove.onclick=e=>act(e,true);
+    ui.shadow.appendChild(dialog);
+    dialog.showModal();
+    return true;
+  }
   function removeMark(conv, mk) {
+    if (confirmImages([conv],mk)) return;
     if (!saveBeforeEdit()) return;
     closeEditor();
     S.data.marks[conv] = marksOf(conv).filter((m) => markKey(m) !== markKey(mk));
@@ -808,15 +1215,16 @@
     let route;
     if (desktop()) {
       const rows = Array.from(document.querySelectorAll(THREAD));
-      const row = rows.find((el) => threadMatches(el, conv)) ||
+      const row = rows.find((el) => threadMatches(el, conv) && projectOf(el)) ||
+        rows.find((el) => threadMatches(el, conv)) ||
         rows.find((el) => el.dataset.appActionSidebarThreadActive === 'true' && isVisible(el));
       if (!row) return;
       const project = projectOf(row);
       route = {
         thread: row.dataset.appActionSidebarThreadId, archive: row.dataset.sidebarArchiveThreadId,
-        title: (row.dataset.appActionSidebarThreadTitle || row.dataset.threadTitle || row.ariaLabel || '').slice(0, 90),
-        project: project?.dataset.appActionSidebarProjectId,
-        label: project?.dataset.appActionSidebarProjectLabel?.slice(0, 80),
+        title: (row.dataset.appActionSidebarThreadTitle || row.dataset.threadTitle || row.ariaLabel || old?.title || ''),
+        project: project?.dataset.appActionSidebarProjectId || old?.project,
+        label: project?.dataset.appActionSidebarProjectLabel || old?.label,
       };
     } else {
       if (convIdFromUrl(location.href) !== conv) return;
@@ -829,11 +1237,13 @@
     }
     if (JSON.stringify(route) !== JSON.stringify(old)) { S.data.routes[conv] = route; scheduleSave(); }
   }
-  function groupName(conv, current = true) {
+  function conversationTitle(conv) {
     const route = S.data.routes[conv];
-    const title = route?.title && route.title !== 'ChatGPT' ? route.title :
+    return route?.title && route.title !== 'ChatGPT' ? route.title :
       S.data.order[conv]?.find((m) => m.role === 'user' && m.t)?.t || '对话 ' + conv.slice(-8);
-    return [current && conv === S.conv ? '当前' : '', route?.label, title].filter(Boolean).join(' · ');
+  }
+  function groupName(conv, current = true) {
+    return [current && conv === S.conv ? '当前' : '', S.data.routes[conv]?.label, conversationTitle(conv)].filter(Boolean).join(' · ');
   }
   function cancelJump() {
     S.pending = null;
@@ -906,6 +1316,8 @@
   // ===== 界面 =====
   const UI_CSS = `
 :host{all:initial;position:relative;z-index:2147483600;--bg:#fff;--fg:#1f2937;--muted:#6b7280;--line:#e5e7eb;--hover:#f3f4f6;--danger:#dc2626;--chip:#fde68a;--chipfg:#783508;--shadow:0 6px 24px rgba(0,0,0,.18)}
+:host([popover]){position:fixed;inset:0 auto auto 0;width:0;height:0;overflow:visible;margin:0;padding:0;border:0;background:none}
+:host([popover])::backdrop{background:transparent;pointer-events:none}
 :host([data-theme="dark"]){--bg:#1f1f1f;--fg:#f3f4f6;--muted:#9ca3af;--line:#374151;--hover:#2d2d2d;--danger:#f87171;--chip:#b45309;--chipfg:#fef3c7;--shadow:0 6px 24px rgba(0,0,0,.5)}
 *,*::before,*::after{box-sizing:border-box;font-family:-apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC","Microsoft YaHei",system-ui,sans-serif}
 button{font:inherit;color:inherit;cursor:pointer;background:none;border:0;padding:0}
@@ -921,6 +1333,13 @@ button{font:inherit;color:inherit;cursor:pointer;background:none;border:0;paddin
 .cbkm-head{flex:0 0 auto;display:flex;align-items:center;justify-content:space-between;padding:10px 10px 8px 14px;border-bottom:1px solid var(--line)}
 .cbkm-title{font-size:14px;font-weight:600;display:flex;align-items:center;gap:6px}
 .cbkm-title .cbkm-count{position:static;background:var(--chip);color:var(--chipfg)}
+.cbkm-top{display:grid;place-items:center;width:25px;height:25px;border-radius:50%;background:#e9f0ff;color:#315cb5;box-shadow:inset 0 0 0 1px #537bce2e;transition:background .15s,color .15s}
+.cbkm-top svg{width:17px;height:17px;pointer-events:none;stroke-linecap:round;stroke-linejoin:round;transition:transform .15s}
+:host([data-theme="dark"]) .cbkm-top{background:#293750;color:#b6d2ff;box-shadow:inset 0 0 0 1px #91b9ff38}
+.cbkm-top:is(:hover,:focus-visible),:host([data-theme="dark"]) .cbkm-top:is(:hover,:focus-visible){background:#376bd1;color:#fff}
+.cbkm-top:focus-visible{outline:2px solid #529bee;outline-offset:2px}
+.cbkm-top:hover svg{transform:translateY(-1px)}
+.cbkm-top:active svg{transform:translateY(0)}
 .cbkm-tools{display:flex;gap:4px}
 .cbkm-tool{border:1px solid var(--line);background:transparent;color:var(--muted);font-size:12px;padding:3px 8px;border-radius:8px}
 .cbkm-tool:hover{background:var(--hover);color:var(--fg)}
@@ -928,8 +1347,50 @@ button{font:inherit;color:inherit;cursor:pointer;background:none;border:0;paddin
 .cbkm-tabs{display:flex;gap:4px;margin:9px 12px 3px;padding:3px;background:var(--hover);border-radius:10px}
 .cbkm-tabs button{flex:1;padding:5px;font-size:12px;color:var(--muted);border-radius:8px}
 .cbkm-tabs button[aria-pressed=true]{background:var(--bg);color:var(--fg);font-weight:600;box-shadow:0 1px 3px #0002}
-.cbkm-group{padding:9px 10px 4px;font-size:12px;font-weight:600;color:var(--fg);overflow-wrap:anywhere;border-top:1px solid var(--line)}
-.cbkm-group:first-child{border-top:0}
+.cbkm-category+.cbkm-category{margin-top:10px}
+.cbkm-category-head{display:flex;align-items:center;gap:6px;position:sticky;top:0;z-index:1;padding:2px 4px;background:var(--bg)}
+.cbkm-category-title{display:flex;flex:1;align-items:center;gap:10px;padding:7px 6px;font-size:14px;line-height:20px;text-align:left;color:var(--muted);border-radius:7px}
+.cbkm-category-title::after{content:"";width:6px;height:6px;border:solid currentColor;border-width:0 1.2px 1.2px 0;transform:rotate(-45deg)}
+.cbkm-category-title[aria-expanded=true]::after{transform:translateY(-2px) rotate(45deg)}
+.cbkm-category-title:enabled:hover{color:var(--fg)}
+.cbkm-category-bulk{display:grid;place-items:center;width:27px;height:27px;border-radius:7px;color:var(--fg);background:color-mix(in srgb,var(--fg) 6%,var(--bg))}
+.cbkm-category-bulk svg{width:17px;height:17px;stroke-linecap:round;stroke-linejoin:round;pointer-events:none}
+.cbkm-category-bulk:enabled:hover{background:color-mix(in srgb,var(--fg) 12%,var(--bg))}
+.cbkm-category-head button:disabled{cursor:default}
+.cbkm-category-bulk:disabled{color:var(--muted);opacity:.55}
+.cbkm-category-head button:focus-visible,.cbkm-group:focus-visible{outline:2px solid #529bee;outline-offset:-2px}
+.cbkm-tasks .cbkm-category-body{padding-left:5px}
+.cbkm-folder-count{margin-left:auto;flex:none;color:var(--muted);font-size:11px}
+.cbkm-group:hover{background:var(--hover)}
+.cbkm-folder-row{display:flex;align-items:center;gap:10px;width:100%;padding:8px 9px;border-radius:9px;text-align:left;font-size:14px;line-height:20px;color:color-mix(in srgb,var(--fg) 84%,var(--bg))}
+.cbkm-folder-row:disabled{cursor:default;opacity:1}
+.cbkm-folder-row:enabled:hover,.cbkm-folder-row[aria-expanded=true]{background:var(--hover);color:var(--fg)}
+.cbkm-folder-row:focus-visible{outline:2px solid #529bee;outline-offset:-2px}
+.cbkm-folder-row svg{flex:none;width:18px;height:18px;fill:none;stroke:currentColor;stroke-width:1.6;stroke-linecap:round;stroke-linejoin:round}
+.cbkm-folder-name{white-space:nowrap;text-overflow:ellipsis;overflow:hidden}
+.cbkm-folder-items{margin:2px 0 5px 17px;padding-left:5px;border-left:1px solid var(--line)}
+.cbkm-group[aria-current=true] .cbkm-group-name{color:#315fb8}
+:host([data-theme=dark]) .cbkm-group[aria-current=true] .cbkm-group-name{color:#b6d2ff}
+.cbkm-group{display:flex;align-items:center;gap:9px;width:100%;padding:6px 9px;border-radius:8px;text-align:left;font-size:13px;font-weight:500;color:var(--fg)}
+.cbkm-group::before{content:"";flex:none;width:7px;height:7px;border:solid var(--muted);border-width:0 1.6px 1.6px 0;transform:rotate(-45deg)}
+.cbkm-group[aria-expanded=true]::before{transform:translateY(-2px) rotate(45deg)}
+.cbkm-group-name{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.cbkm-group-count{flex:none;font-size:11px;font-weight:500;line-height:19px;color:var(--muted);background:var(--hover);border-radius:10px;padding:0 7px}
+.cbkm-group:hover .cbkm-group-count{background:var(--bg)}
+.cbkm-turn+.cbkm-turn{margin-top:4px}
+.cbkm-turn-toggle{display:grid;grid-template-columns:8px minmax(0,1fr);width:100%;gap:3px 9px;padding:7px 9px;text-align:left;color:var(--fg);border-radius:8px}
+.cbkm-turn-toggle::before{content:"";width:7px;height:7px;margin-top:6px;border:solid var(--muted);border-width:0 1.6px 1.6px 0;transform:rotate(-45deg)}
+.cbkm-turn-toggle[aria-expanded=true]::before{transform:translateY(-2px) rotate(45deg)}
+.cbkm-turn-toggle:focus-visible{outline:2px solid #529bee;outline-offset:-2px}
+.cbkm-turn-toggle:hover{background:var(--hover)}
+.cbkm-turn-toggle:hover .cbkm-group-count{background:var(--bg)}
+.cbkm-turn-heading{display:flex;align-items:center;flex-wrap:wrap;gap:2px 8px;font-size:12px;line-height:19px}
+.cbkm-turn-label{font-weight:600;margin-right:auto}
+.cbkm-turn-time{color:var(--muted);font-size:11px;font-variant-numeric:tabular-nums}
+.cbkm-turn-ask{grid-column:2;color:var(--muted);font-size:12px;line-height:1.5;overflow-wrap:anywhere}
+.cbkm-turn-toggle[aria-expanded=false] .cbkm-turn-ask{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.cbkm-group-items>.cbkm-turn{margin-left:9px}
+.cbkm-turn-items .cbkm-item{padding:5px 8px 7px 11px}
 .cbkm-list{flex:1 1 auto;min-height:0;overflow-y:auto;padding:6px}
 .cbkm-item{display:flex;align-items:flex-start;gap:10px;padding:8px 10px;border-radius:10px;cursor:pointer}
 .cbkm-item:hover{background:var(--hover)}
@@ -943,7 +1404,12 @@ button{font:inherit;color:inherit;cursor:pointer;background:none;border:0;paddin
 .cbkm-empty{padding:18px 14px;font-size:13px;color:var(--muted);line-height:1.6;white-space:pre-line}
 .cbkm-foot{flex:0 0 auto;padding:8px 14px 11px;border-top:1px solid var(--line);font-size:11px;line-height:1.5;color:var(--muted)}
 .cbkm-selpop{position:fixed;z-index:3;padding:3px 5px;border-radius:20px;background:var(--bg);border:1px solid var(--line);color:var(--fg);font-size:13px;box-shadow:var(--shadow);display:none;align-items:center;white-space:nowrap;gap:3px}
-.cbkm-selpop button{padding:0 11px;height:30px;border-radius:16px;font-weight:500}
+.cbkm-selpop button{display:grid;place-items:center;padding:0;min-width:32px;height:32px;border-radius:16px}
+.cbkm-selpop button[hidden]{display:none}
+.cbkm-selpop svg{width:20px;height:20px;pointer-events:none;stroke-linecap:round;stroke-linejoin:round;overflow:visible}
+.cbkm-selpop .cbkm-unmark:hover{color:var(--danger)}
+.cbkm-selpop button:focus-visible{outline:2px solid #529bee;outline-offset:-2px}
+@media(max-width:300px){.cbkm-selpop button{min-width:25px}.cbkm-selpop{gap:0}}
 .cbkm-selpop button:hover,.cbkm-selpop button:focus-visible{background:var(--hover)}
 .cbkm-selpop span{width:1px;height:14px;background:var(--line)}
 .cbkm-selpop .cbkm-color{display:flex;align-items:center;justify-content:center;gap:7px;padding:0 10px 0 8px}
@@ -974,6 +1440,45 @@ button{font:inherit;color:inherit;cursor:pointer;background:none;border:0;paddin
 .cbkm-prefs label{display:flex;align-items:center;gap:7px;cursor:pointer;margin-top:8px}
 .cbkm-prefs input{margin:0;accent-color:var(--fg);width:15px;height:15px}
 .cbkm-prefs small{display:block;color:var(--muted);font-size:11px;margin-top:8px}
+.cbkm-shot-settings{display:flex;align-items:center;flex-wrap:wrap;gap:4px 8px;border-top:1px solid var(--line);margin-top:12px;padding-top:10px}
+.cbkm-shot-settings label{margin:0 auto 0 0;font-weight:600}
+.cbkm-shot-settings small{flex-basis:100%;margin-top:0;overflow-wrap:anywhere}
+.cbkm-shot-saved{display:table;margin:5px 0;padding:2px 8px;border-radius:7px;font-size:12px;line-height:1.6;font-weight:600;color:#09664c;background:#dcf7ec}
+:host([data-theme=dark]) .cbkm-shot-saved{background:#163c33;color:#83eac0}
+.cbkm-shot-saved{cursor:zoom-in}
+.cbkm-shot-saved:is(:hover,:focus-visible){box-shadow:inset 0 0 0 1px currentColor}
+.cbkm-viewer,.cbkm-delete-confirm{pointer-events:auto}
+.cbkm-viewer::backdrop,.cbkm-delete-confirm::backdrop{pointer-events:auto;background:rgba(9,16,29,.78);backdrop-filter:blur(4px)}
+.cbkm-viewer[open]{position:fixed;inset:0;margin:0;width:100vw;height:100vh;max-width:none;max-height:none;border:0;padding:0;background:none;display:grid;place-items:center;overflow:hidden;color:white;cursor:zoom-out;user-select:none;-webkit-app-region:no-drag}
+.cbkm-viewer canvas{max-width:calc(100vw - 132px);max-height:calc(100vh - 124px);border-radius:5px;box-shadow:0 10px 48px #0006;cursor:default}
+.cbkm-viewer canvas{touch-action:none;transform-origin:center}
+.cbkm-viewer .cbkm-zoom:not([hidden]){top:16px;left:16px;height:34px;width:auto;min-width:62px;padding:0 12px;font-size:13px;font-variant-numeric:tabular-nums}
+.cbkm-viewer button,.cbkm-view-count{position:absolute;z-index:1;color:white;border:1px solid #ffffff35;background:#0c1728b8;border-radius:22px}
+.cbkm-viewer button:not([hidden]){display:grid;place-items:center;width:42px;height:42px}
+.cbkm-viewer button:is(:hover,:focus-visible){background:#356acb;border-color:#ffffff80}
+.cbkm-viewer svg{width:23px;height:23px;stroke-linecap:round;stroke-linejoin:round}
+.cbkm-view-close{right:16px;top:16px}
+.cbkm-prev{left:12px}
+.cbkm-next{right:12px}
+.cbkm-view-count{bottom:18px;padding:5px 16px;font-size:13px;font-variant-numeric:tabular-nums}
+.cbkm-view-status{font-size:14px;max-width:60vw;text-align:center}
+@media(max-width:520px){.cbkm-viewer canvas{max-width:96vw}.cbkm-viewer .cbkm-prev,.cbkm-viewer .cbkm-next{bottom:14px}}
+.cbkm-delete-confirm::backdrop{background:#10192c66}
+.cbkm-delete-confirm{color:var(--fg);background:var(--bg);border:1px solid var(--line);border-radius:16px;box-shadow:var(--shadow);width:min(398px,94vw);padding:22px;-webkit-app-region:no-drag;font-size:14px}
+.cbkm-delete-confirm strong{font-size:16px}
+.cbkm-delete-confirm p{color:var(--muted);line-height:1.65;margin:10px 0 18px}
+.cbkm-delete-actions{display:flex;gap:8px;justify-content:flex-end;flex-wrap:wrap}
+.cbkm-delete-actions button{border-radius:9px;padding:7px 11px;font-size:13px;background:var(--hover)}
+.cbkm-delete-actions .cbkm-delete-images{background:#b92b3a;color:#fff}
+.cbkm-delete-actions button:hover{filter:brightness(.9)}
+.cbkm-delete-actions button:disabled{opacity:.65;cursor:wait}
+.cbkm-crop{position:fixed;inset:0;z-index:20;cursor:crosshair;overflow:hidden;user-select:none;touch-action:none;-webkit-app-region:no-drag;pointer-events:auto}
+.cbkm-crop-box{position:absolute;left:0;top:0;width:0;height:0;outline:2px solid #65aaff;box-shadow:0 0 0 200vmax #0b142867;pointer-events:none}
+.cbkm-crop-tip{position:absolute;top:20px;left:50%;transform:translateX(-50%);width:max-content;max-width:94vw;font-size:13px;line-height:1.5;padding:8px 15px;text-align:center;color:#fff;background:#152038ee;border:1px solid #ffffff24;border-radius:14px;pointer-events:none}
+:host([data-capturing]) > :not(.cbkm-crop){visibility:hidden!important}
+:host([data-capturing=save]) .cbkm-crop{cursor:wait}
+:host([data-capturing=save]) .cbkm-crop>*{visibility:hidden}
+@media(max-width:340px){.cbkm-selpop button{min-width:26px}.cbkm-selpop{gap:0;max-width:calc(100vw - 16px);flex-wrap:wrap}}
 .cbkm-list,.cbkm-editor textarea{overscroll-behavior:contain}
 .cbkm-note{display:block;text-align:left;font-size:12px;color:var(--muted);margin-top:6px;line-height:1.6;max-width:100%;overflow-wrap:anywhere;white-space:pre-wrap}
 .cbkm-note.filled{font-size:13px;width:100%;color:var(--fg);padding:4px 8px;border-left:3px solid var(--chip);background:color-mix(in srgb,var(--chip) 16%,transparent);border-radius:0 6px 6px 0}
@@ -1206,6 +1711,52 @@ button{font:inherit;color:inherit;cursor:pointer;background:none;border:0;paddin
     layout();
     wake();
   }
+
+  // 手动浮层不抢输入焦点，让标记工具优先于页面内的固定按钮。
+  function installOverlay(host) {
+    if (host.showPopover) {
+      host.popover = 'manual';
+      try { host.showPopover(); } catch { host.removeAttribute('popover'); }
+    }
+  }
+
+  function watchPopups(host) {
+    if (typeof window.cbkmPopup !== 'function') return;
+    let previous;
+    function report(open) {
+      if (previous === open) return;
+      previous = open;
+      try { window.cbkmPopup(open ? '1' : '0'); } catch {}
+    }
+    function nearSwitch() {
+      const rect = ui.launcher.getBoundingClientRect();
+      const right = innerWidth - rect.right;
+      return rect.top < 56 && right < 250 && right + rect.width > 140;
+    }
+    function update() {
+      report(document.hasFocus() && !document.hidden && (
+        S.panelOpen || !ui.editor.hidden || !ui.palette.hidden || ui.selPop.style.display === 'flex'
+        || !!host.dataset.capturing || !!ui.shadow.querySelector('dialog[open]')
+        || nearSwitch() || [...document.querySelectorAll('dialog[open], [role="dialog"][aria-modal="true"], [role="menu"]')]
+          .some(el => el.checkVisibility?.({visibilityProperty:true}) ?? el.getClientRects().length > 0)
+      ));
+    }
+    const observer = new MutationObserver(update);
+    observer.observe(host, {attributes:true, attributeFilter:['data-panel','data-capturing']});
+    for (const el of [ui.editor,ui.palette,ui.selPop,ui.launcher])
+      observer.observe(el,{attributes:true,attributeFilter:['hidden','style']});
+    observer.observe(ui.shadow,{childList:true});
+    ui.updatePopup = update;
+    listen(window,'focus',update);
+    listen(window,'blur',()=>report(false));
+    listen(window,'pagehide',()=>report(false));
+    listen(window,'pageshow',update);
+    listen(document,'visibilitychange',update);
+    listen(document,'toggle',update,true);
+    lifetime.signal.addEventListener('abort',()=>{observer.disconnect();report(false);},{once:true});
+    host.cbkmSyncPopup = () => { previous = undefined; update(); };
+    update();
+  }
   function buildUi() {
     // 原文高亮的样式挂在文档上。用构造式样式表，不受页面内容安全策略限制（网页版和桌面版通用）
     try {
@@ -1216,7 +1767,7 @@ button{font:inherit;color:inherit;cursor:pointer;background:none;border:0;paddin
     } catch (e) { console.warn('[对话标记] 高亮样式没能挂上', e); }
     const host = h('div');
     host.id = HOST_ID;
-    host.dataset.version = '3.2.1';
+    host.dataset.version = '3.7.1';
     const shadow = host.attachShadow({ mode: 'open' });
     try {
       const sheet = new CSSStyleSheet();
@@ -1240,11 +1791,17 @@ button{font:inherit;color:inherit;cursor:pointer;background:none;border:0;paddin
     const title = h('div', 'cbkm-title');
     title.appendChild(document.createTextNode('🔖 对话标记'));
     title.appendChild(ui.pcount = h('span', 'cbkm-count', '0'));
+    const toStart = toolIcon('cbkm-top','回到当前对话第一轮',[
+      ['M5 4.5h14M6.25 14.25 12 8.5l5.75 5.75M12 9v11','none','currentColor',2.1]
+    ]);
+    toStart.title = '回到第一轮';
+    toStart.addEventListener('click',jumpToStart);
+    title.appendChild(toStart);
     head.appendChild(title);
     const tools = h('div', 'cbkm-tools');
     ui.hlBtn = h('button', 'cbkm-tool', '高亮：开');
     ui.hlBtn.title = '显示 / 隐藏原文上的高亮';
-    ui.clearBtn = h('button', 'cbkm-tool', '清空');
+    ui.clearBtn = h('button', 'cbkm-tool cbkm-clear', '清空');
     ui.clearBtn.title = '删除本对话的全部标记';
     const closeBtn = h('button', 'cbkm-tool', '✕');
     closeBtn.title = '收起面板';
@@ -1279,6 +1836,7 @@ button{font:inherit;color:inherit;cursor:pointer;background:none;border:0;paddin
       },
       requested: id => Boolean(id && id === ui.quitId),
       prepare: async () => {
+        if (ui.shotJob || ui.removal?.started) return 'capture';
         if (ui.pendingExport) return 'export';
         if (ui.status.hasAttribute('data-error') && ui.editing) return 'storage';
         return S.rev === S.savedRev || await saveNow() ? 'ready' : 'storage';
@@ -1302,26 +1860,7 @@ button{font:inherit;color:inherit;cursor:pointer;background:none;border:0;paddin
     ui.selPop = h('div', 'cbkm-selpop');
     ui.selPop.setAttribute('role', 'group');
     ui.selPop.setAttribute('aria-label', '选文操作');
-    const mark = h('button', 'cbkm-mark', '标记');
-    const withNote = h('button', 'cbkm-mark-note', '写想法');
-    const paragraph = h('button', 'cbkm-mark-paragraph', '标记这段');
-    mark.title = '只标记选中的文字';
-    withNote.title = '标记选中的文字并写想法';
-    paragraph.title = '标记选中文字所在的完整段落';
-    ui.selPop.append(mark, h('span'), withNote, h('span'), paragraph);
-    ui.selPop.addEventListener('mousedown', e => e.preventDefault());
-    ui.selPop.addEventListener('click', e => {
-      if (![mark, withNote, paragraph].includes(e.target)) return;
-      const selection = S.selTarget;
-      hideSelPop();
-      if (!selection) return;
-      const {msg, range} = selection;
-      if (range.collapsed || !msg.el.contains(range.commonAncestorContainer) ||
-          isStreamed(msg.el) || messageFromNode(range.startContainer)?.id !== msg.id) return;
-      const target = e.target === paragraph ? paragraphRange(range, msg.el) : range;
-      if (target) markRange(msg, target, e.target === withNote);
-      else toast('没有找到段落，请重新选中文字');
-    });
+    buildSelectionTools();
     shadow.appendChild(ui.selPop);
     buildPalette();
     buildEditor();
@@ -1330,7 +1869,337 @@ button{font:inherit;color:inherit;cursor:pointer;background:none;border:0;paddin
     shadow.appendChild(ui.toast);
 
     (document.body || document.documentElement).appendChild(host);
+    installOverlay(host);
+    watchPopups(host);
     setupLauncher();
+  }
+  // 截图目录由桌面助手管理。页面仅保留文件引用和用于显示的目录说明。
+  function setupShots() {
+    const row = h('div','cbkm-shot-settings');
+    const label = h('label');
+    ui.enableShots = h('input','cbkm-enable-shots');
+    ui.enableShots.type = 'checkbox';
+    ui.enableShots.disabled = true;
+    label.append(ui.enableShots, document.createTextNode('启用截图'));
+    ui.chooseShots = h('button','cbkm-tool cbkm-choose-shots','更改文件夹');
+    ui.chooseShots.hidden = true;
+    ui.shotStatus = h('small','cbkm-shot-status','启用后选择截图保存文件夹');
+    ui.shotStatus.setAttribute('role','status');
+    row.append(label, ui.chooseShots, ui.shotStatus);
+    ui.prefs.append(row);
+    function request(type, e) {
+      if (!e.isTrusted || ui.shotJob || !window.cbkmScreenshot) return;
+      ui.enableShots.checked = !!ui.shotKey;
+      ui.enableShots.disabled = ui.chooseShots.disabled = true;
+      ui.shotStatus.textContent = type === 'choose' ? '请在系统窗口中选择文件夹…' : '正在关闭截图…';
+      ui.shotJob = {id:uid(), request:{type}};
+      window.cbkmScreenshot(ui.shotJob.id);
+    }
+    ui.enableShots.addEventListener('change',e=>request(ui.enableShots.checked?'choose':'disable',e));
+    ui.chooseShots.addEventListener('click',e=>request('choose',e));
+    ui.host.cbkmShots = {
+      previewRef: id=>ui.viewer?.id===id ? {ref:ui.viewer.ref,token:cbkmImageKey} : null,
+      show: showImage,
+      deleting(id) {
+        const job=ui.removal;
+        if (!job?.started || job.id!==id || job.sent) return;
+        job.sent=true;
+        return {refs:job.refs,token:cbkmImageKey};
+      },
+      confirm: commitRemoval,
+      removed: didRemove,
+      take(id) {
+        const job = ui.shotJob;
+        if (!job || job.id !== id || job.sent) return;
+        job.sent = true;
+        return job.request;
+      },
+      sync(info,status,id) {
+        const job = ui.shotJob;
+        if (job?.id === id) {
+          if (job.request.type === 'capture') finishShot('截图保存失败，未更改标记');
+          else {
+            ui.shotJob = null;
+            if (status === 'error' || status === 'busy') toast('未更改截图设置，请选择可写入的文件夹');
+          }
+        }
+        ui.shotKey = info.enabled ? info.key : null;
+        ui.enableShots.checked = !!ui.shotKey;
+        ui.enableShots.disabled = ui.chooseShots.disabled = !!ui.shotJob || !!info.error;
+        ui.chooseShots.hidden = !ui.shotKey && !info.missing;
+        ui.shotButton.hidden = !ui.shotKey;
+        ui.shotStatus.textContent = info.error ? '无法读取截图设置' :
+          info.missing ? '文件夹不可用，请重新选择' :
+          info.enabled ? '保存到 ' + info.folder : '启用后选择截图保存文件夹';
+        if (S.panelOpen) ui.placePanel();
+      },
+      commit: commitShot,
+    };
+  }
+  function closeViewer() {
+    const view=ui.viewer;
+    if (!view) return;
+    ui.viewer=null;
+    clearTimeout(view.timer);
+    ui.skipDialogKey=performance.now()+300;
+    view.disposeZoom();
+    view.dialog.close();
+    view.dialog.remove();
+    view.canvas.width=view.canvas.height=0;
+    view.trigger.focus({preventScroll:true});
+  }
+  async function showImage(id,png) {
+    const view=ui.viewer;
+    if (!view || view.id!==id) return;
+    clearTimeout(view.timer);
+    let bitmap;
+    try {
+      if (!png) throw Error();
+      const bytes=Uint8Array.fromBase64 ? Uint8Array.fromBase64(png) : Uint8Array.from(atob(png),s=>s.charCodeAt(0));
+      bitmap=await createImageBitmap(new Blob([bytes],{type:'image/png'}));
+      if (ui.viewer!==view || view.id!==id) return;
+      const canvas=view.canvas;
+      canvas.width=bitmap.width;
+      canvas.height=bitmap.height;
+      canvas.getContext('2d').drawImage(bitmap,0,0);
+      canvas.hidden=false;
+      view.status.hidden=true;
+    } catch {
+      if (ui.viewer===view && view.id===id) view.status.textContent='无法读取这张截图，请检查原图是否已移动或删除';
+    } finally { bitmap?.close(); }
+  }
+  function setupImageZoom(view) {
+    const {dialog,canvas}=view;
+    const label=h('button','cbkm-zoom','100%');
+    label.title='恢复初始大小';
+    label.setAttribute('aria-label','恢复初始大小');
+    dialog.appendChild(label);
+    let zoom=1, dx=0, dy=0, drag=null;
+    function paint() {
+      // 保留一部分图像在可见区域内，避免拖出窗口后无法再抓取。
+      const limit=(screen,size)=>screen/2+size/2-Math.min(56,size/2);
+      const mx=limit(dialog.clientWidth,canvas.offsetWidth*zoom);
+      const my=limit(dialog.clientHeight,canvas.offsetHeight*zoom);
+      dx=zoom>1 ? clamp(dx,-mx,mx) : 0;
+      dy=zoom>1 ? clamp(dy,-my,my) : 0;
+      canvas.style.transform='translate('+dx+'px,'+dy+'px) scale('+zoom+')';
+      canvas.style.cursor=drag?'grabbing':zoom>1?'grab':'default';
+      label.textContent=Math.round(zoom*100)+'%';
+      label.hidden=zoom===1;
+    }
+    function stopDrag() {
+      if (!drag) return;
+      drag=null;
+      paint();
+    }
+    function reset() {
+      stopDrag();
+      zoom=1;
+      paint();
+    }
+    canvas.title='滚轮缩放 · 放大后按住左键拖动 · 双击复位';
+    canvas.ondblclick=label.onclick=reset;
+    dialog.addEventListener('wheel',e=>{
+      e.preventDefault();
+      e.stopPropagation();
+      if (canvas.hidden || !e.deltaY || drag) return;
+      const unit=e.deltaMode===1?16:e.deltaMode===2?dialog.clientHeight:1;
+      const next=clamp(zoom*Math.exp(clamp(-e.deltaY*unit/550,-0.5,0.5)),0.25,8);
+      const box=canvas.getBoundingClientRect();
+      // 鼠标在图内时，让指针下的像素在缩放过程中留在原处。
+      if (e.clientX>=box.left && e.clientX<=box.right && e.clientY>=box.top && e.clientY<=box.bottom) {
+        dx+=(e.clientX-box.left-box.width/2)*(1-next/zoom);
+        dy+=(e.clientY-box.top-box.height/2)*(1-next/zoom);
+      }
+      zoom=Math.abs(next-1)<0.001 ? 1 : next;
+      paint();
+    },{passive:false});
+    canvas.onpointerdown=e=>{
+      if (zoom<=1 || e.button!==0 || drag) return;
+      e.preventDefault();
+      drag={id:e.pointerId,x:e.clientX-dx,y:e.clientY-dy};
+      paint();
+    };
+    dialog.onpointermove=e=>{
+      if (!drag || e.pointerId!==drag.id) return;
+      if (!(e.buttons&1)) return stopDrag();
+      dx=e.clientX-drag.x;
+      dy=e.clientY-drag.y;
+      paint();
+    };
+    dialog.onpointerup=dialog.onpointercancel=e=>{
+      if (drag?.id===e.pointerId) stopDrag();
+    };
+    const resize=new ResizeObserver(paint);
+    resize.observe(dialog);
+    window.addEventListener('blur',stopDrag);
+    view.disposeZoom=()=>{window.removeEventListener('blur',stopDrag);resize.disconnect();stopDrag();};
+    view.resetZoom=reset;
+  }
+  function openViewer(trigger,shots) {
+    if (ui.viewer || !shots?.length) return;
+    closePalette();
+    closeEditor();
+    const dialog=h('dialog','cbkm-viewer');
+    const canvas=h('canvas','cbkm-view-image');
+    const status=h('div','cbkm-view-status');
+    const count=h('span','cbkm-view-count');
+    const prev=toolIcon('cbkm-prev','上一张',[['M15 5l-7 7 7 7']]);
+    const next=toolIcon('cbkm-next','下一张',[['M9 5l7 7-7 7']]);
+    const close=toolIcon('cbkm-view-close','关闭预览',[['M6 6l12 12M6 18 18 6']]);
+    prev.hidden=next.hidden=shots.length<2;
+    dialog.setAttribute('aria-label','我的截图');
+    count.setAttribute('aria-live','polite');
+    status.setAttribute('role','status');
+    const view=ui.viewer={trigger,dialog,canvas,status,index:0};
+    function display(step) {
+      view.index=(view.index+step+shots.length)%shots.length;
+      count.textContent=(view.index+1)+' / '+shots.length;
+      canvas.hidden=true;
+      canvas.setAttribute('aria-label','截图 '+count.textContent);
+      view.resetZoom();
+      status.hidden=false;
+      status.textContent='正在加载截图…';
+      const id=view.id='view-'+uid();
+      view.ref=shots[view.index];
+      clearTimeout(view.timer);
+      view.timer=setTimeout(()=>showImage(id,null),10000);
+      try {window.cbkmScreenshot(id);} catch {showImage(id,null);}
+    }
+    prev.onclick=()=>display(-1);
+    next.onclick=()=>display(1);
+    close.onclick=closeViewer;
+    // 从图片开始拖动，即使松开时指针已越过图片边缘，也不能当成点击空白。
+    let backdrop=false;
+    const blank=target=>target===dialog || target===status || target===count;
+    dialog.onpointerdown=e=>{backdrop=blank(e.target);};
+    dialog.onclick=e=>{if(backdrop && blank(e.target)) closeViewer();};
+    dialog.oncancel=e=>{e.preventDefault();closeViewer();};
+    dialog.onkeydown=e=>{
+      e.stopPropagation();
+      if (e.key==='ArrowLeft'||e.key==='ArrowRight') {
+        e.preventDefault();
+        if (shots.length>1) display(e.key==='ArrowLeft'?-1:1);
+      }
+    };
+    setupImageZoom(view);
+    dialog.append(canvas,status,prev,next,count,close);
+    ui.shadow.appendChild(dialog);
+    dialog.showModal();
+    display(0);
+  }
+  function finishShot(message) {
+    const job = ui.shotJob;
+    if (!job) return;
+    clearTimeout(job.timer);
+    job.controller?.abort();
+    job.layer?.remove();
+    delete ui.host.dataset.capturing;
+    ui.shotJob = null;
+    if (job.existing && !job.mk.shots?.length) refreshHighlights();
+    if (message) toast(message);
+  }
+  async function commitShot(id,ref) {
+    const job = ui.shotJob;
+    if (!job || job.id !== id || !job.sent || job.request.type !== 'capture' ||
+        !/^[a-f0-9-]{36}\/CBKM-[a-f0-9-]{36}\.png$/.test(ref)) return false;
+    const {conv,mk,color,range,msg,selectionText} = job;
+    if (conv !== currentConvId() || conv !== S.conv || !msg.el.isConnected ||
+        messageFromNode(range.startContainer)?.id !== msg.id || range.toString() !== selectionText ||
+        !saveBeforeEdit()) {
+      finishShot('选文已变化或无法保存，已取消截图');
+      return false;
+    }
+    const list = marksOf(conv);
+    const existing = list.find(m=>m.id===mk.id || markKey(m)===markKey(mk));
+    if (job.existing && (!existing || prepareMark(msg,range,true)?.id!==existing.id)) {
+      finishShot('原标记已变化，已取消截图');
+      return false;
+    }
+    const before = structuredClone(S.data);
+    const target = existing || mk;
+    if (!target.shots?.length) target.color = color;
+    target.shots = [...(target.shots || []),ref];
+    if (!existing) list.push(target);
+    rememberRoute();
+    reportEdit = true;
+    scheduleSave();
+    const ok = await saveNow();
+    if (!ok || !marksOf(conv).some(m=>m.shots?.includes(ref))) {
+      if (!ok) { S.data = before; reportEdit = false; scheduleSave(); }
+      fullRefresh();
+      finishShot('标记未保存，已取消截图');
+      return false;
+    }
+    fullRefresh();
+    finishShot(target.shots.length>1?'已追加到原标记，共 '+target.shots.length+' 张截图':'截图已保存，选文已标记');
+    return true;
+  }
+  function beginShot(selection) {
+    if (!ui.shotKey || ui.shotJob || !window.cbkmScreenshot) return;
+    const {msg,range} = selection;
+    const mk = prepareMark(msg,range,true);
+    if (!mk) return;
+    const controller = new AbortController();
+    const layer = h('div','cbkm-crop');
+    const box = h('div','cbkm-crop-box');
+    const tip = h('div','cbkm-crop-tip','拖动框选截图区域 · 松开保存 · Esc 或右键取消');
+    layer.append(box,tip);
+    const job = ui.shotJob = {id:uid(),layer,controller,conv:S.conv,mk,range,msg,
+      selectionText:range.toString(),existing:marksOf(S.conv).includes(mk),color:currentColor().id,
+      request:{type:'capture',key:ui.shotKey}};
+    setPanel(false);
+    window.getSelection()?.removeAllRanges();
+    clearFlash();
+    if (job.existing && !mk.shots?.length) refreshHighlights();
+    ui.host.shadowRoot.appendChild(layer);
+    ui.host.dataset.capturing = 'select';
+    const on = (el,type,fn) => el.addEventListener(type,fn,{signal:controller.signal,capture:true,passive:false});
+    const cancel = () => { if (ui.shotJob===job) finishShot('已取消截图'); };
+    const stop = e => { e.preventDefault(); e.stopImmediatePropagation(); };
+    on(window,'keydown',e=>{stop(e); if(e.key==='Escape') cancel();});
+    on(window,'wheel',stop);
+    on(window,'contextmenu',e=>{stop(e);cancel();});
+    on(window,'resize',cancel);
+    on(window,'blur',cancel);
+    on(layer,'pointercancel',cancel);
+    let start;
+    function bounds(e) {
+      const x=clamp(Math.round(e.clientX),0,document.documentElement.clientWidth);
+      const y=clamp(Math.round(e.clientY),0,document.documentElement.clientHeight);
+      return {x:Math.min(start.x,x),y:Math.min(start.y,y),width:Math.abs(x-start.x),height:Math.abs(y-start.y)};
+    }
+    on(layer,'pointerdown',e=>{
+      if (!e.isTrusted || e.button!==0 || start) return;
+      stop(e);
+      layer.setPointerCapture(e.pointerId);
+      start={x:Math.round(e.clientX),y:Math.round(e.clientY),id:e.pointerId};
+    });
+    on(layer,'pointermove',e=>{
+      if (!start || start.id!==e.pointerId) return;
+      const {x,y,width,height}=bounds(e);
+      Object.assign(box.style,{left:x+'px',top:y+'px',width:width+'px',height:height+'px'});
+      tip.textContent = width+' × '+height+'  ·  松开保存  ·  Esc 取消';
+      tip.style.top = y<68 ? 'auto' : '20px';
+      tip.style.bottom = y<68 ? '20px' : 'auto';
+    });
+    on(layer,'pointerup',e=>{
+      if (!e.isTrusted || e.button!==0 || !start || start.id!==e.pointerId) return;
+      stop(e);
+      const region=bounds(e);
+      if (region.width<5 || region.height<5) return cancel();
+      Object.assign(job.request,region);
+      controller.abort();
+      ui.host.dataset.capturing='save';
+      job.timer=setTimeout(()=>{if(ui.shotJob===job)finishShot('截图超时，未更改标记');},15000);
+      // 等待裁剪框、提示和选文工具条从合成画面消失。
+      requestAnimationFrame(()=>requestAnimationFrame(()=>{
+        if (ui.shotJob!==job) return;
+        if (document.hidden || currentConvId()!==job.conv) return cancel();
+        try { window.cbkmScreenshot(job.id); }
+        catch { finishShot('截图助手未连接，未更改标记'); }
+      }));
+    });
   }
   function buildSettings() {
     ui.prefs = h('div', 'cbkm-prefs');
@@ -1362,10 +2231,12 @@ button{font:inherit;color:inherit;cursor:pointer;background:none;border:0;paddin
     ui.prefStatus = h('small');
     ui.prefStatus.setAttribute('role','status');
     ui.prefs.append(ui.prefStatus);
+    setupShots();
     ui.settings.addEventListener('click', () => {
       ui.prefs.hidden = !ui.prefs.hidden;
       ui.settings.setAttribute('aria-expanded', String(!ui.prefs.hidden));
       if (!ui.prefs.hidden && !ui.change) readExitSetting();
+      if (!ui.prefs.hidden && !ui.shotJob) window.cbkmScreenshot?.('read');
       ui.placePanel();
     });
     return ui.prefs;
@@ -1408,12 +2279,15 @@ button{font:inherit;color:inherit;cursor:pointer;background:none;border:0;paddin
     ui.quit.disabled = false;
     ui.quit.textContent = '退出助手';
     const messages = {
+      capture: '请先完成或取消截图操作',
       export: '请先完成或取消 Markdown 保存',
       storage: '有更改未能保留，请检查本地存储后重试',
     };
     toast(messages[reason] || '助手未响应，请重试');
   }
   function dispose() {
+    closeViewer();
+    closeDelete();
     if (lifetime.signal.aborted) return;
     if (S.rev !== S.savedRev) saveNow();
     S.loaded = false;
@@ -1426,6 +2300,8 @@ button{font:inherit;color:inherit;cursor:pointer;background:none;border:0;paddin
     clearFlash();
     for (const c of COLORS) HL?.delete(c.mark);
     if (ui.highlightSheet) document.adoptedStyleSheets = document.adoptedStyleSheets.filter(s => s !== ui.highlightSheet);
+    delete ui.updatePopup;
+    delete ui.host.cbkmSyncPopup;
     delete ui.host.cbkmExit;
     ui.host.remove();
     document.documentElement.removeAttribute('data-cbkm');
@@ -1476,7 +2352,7 @@ button{font:inherit;color:inherit;cursor:pointer;background:none;border:0;paddin
     // 捕获阶段处理，侧栏和编辑器即使拦截冒泡也能收起面板。原点击仍交给 ChatGPT。
     listen(window, 'pointerdown', e => {
       const path = e.composedPath();
-      if (path.includes(editor) || path.includes(ui.palette)) return;
+      if (ui.viewer || ui.removal || path.includes(editor) || path.includes(ui.palette)) return;
       if (S.panelOpen && !path.includes(ui.panel) && !path.includes(ui.launcher)) setPanel(false);
       else if (ui.editing) closeEditor();
     }, true);
@@ -1504,7 +2380,7 @@ button{font:inherit;color:inherit;cursor:pointer;background:none;border:0;paddin
     hideSelPop();
     tint(ui.editor, colorOf(mk.color));
     ui.editing = { conv, id: mk.id };
-    ui.context.textContent = snippet(mk.q);
+    ui.context.textContent = snippet(excerpt(mk));
     ui.input.value = mk.note || '';
     ui.key.value = S.data.settings.noteKey === 'ctrl' ? 'ctrl' : 'enter';
     ui.status.textContent = 'Shift + Enter 换行';
@@ -1559,15 +2435,20 @@ button{font:inherit;color:inherit;cursor:pointer;background:none;border:0;paddin
       if (!marks.length) continue;
       lines.push('## ' + singleLine(groupName(conv, false)), '');
       marks.forEach((mk, index) => {
-        let quote = mk.q;
-        const legacy = quote.length === LEGACY_QUOTE_LIMIT && mk.e - mk.s > quote.length;
+        let quote = excerpt(mk);
+        const legacy = !mk.cuts?.length && quote.length === LEGACY_QUOTE_LIMIT && mk.e - mk.s > quote.length;
         if (legacy && conv === S.conv && messages.has(mk.mid)) {
           const text = rootText(messages.get(mk.mid));
           if (text.length >= mk.e && text.startsWith(quote, mk.s)) quote = text.slice(mk.s, mk.e);
         }
         lines.push('### 标记 ' + (index + 1), '', ...quote.split(/\r\n?|\n/).map(line => '> ' + line), '');
         if (legacy && quote.length === LEGACY_QUOTE_LIMIT) lines.push('（旧版仅保留了前 300 个字符）', '');
+        const shots = Array.isArray(mk.shots) ? mk.shots : [];
         lines.push('**我的想法**', '', mk.note?.trim() ? mk.note : '（未填写）', '');
+        if (shots.length) {
+          lines.push('**我的截图**','');
+          for (const ref of shots) lines.push('![我的截图](cbkm-png:'+ref+')','');
+        }
       });
     }
     return lines.join('\n');
@@ -1624,7 +2505,6 @@ button{font:inherit;color:inherit;cursor:pointer;background:none;border:0;paddin
     const s = q.replace(/\s+/g, ' ').trim();
     return s.length > 90 ? s.slice(0, 90) + '…' : s;
   }
-  // 条目上的一行小字：是哪一轮、对应哪条提问、什么时候标的
   function askOf(mk, conv) {
     if (mk.ask) return mk.ask;
     const order = orderOf(conv);
@@ -1632,19 +2512,268 @@ button{font:inherit;color:inherit;cursor:pointer;background:none;border:0;paddin
     for (let k = i - 1; k >= 0; k--) if (order[k].role === 'user' && order[k].t) return order[k].t;
     return null;
   }
-  function metaOf(mk, conv) {
-    const d = new Date(mk.t);
-    const pad = (n) => String(n).padStart(2, '0');
-    const time = `${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`;
-    if (mk.role === 'user') return `我的提问 · ${time}`;
+  // 用对话与原消息标识保存折叠偏好。加载更早的历史时，显示的轮次可能变化。
+  function turnKey(conv, mk) {
+    return 'turn:' + JSON.stringify([conv, mk.role, mk.mid]);
+  }
+  function turnInfo(mk, conv) {
+    if (mk.role === 'user') return {label:'我的提问', ask:''};
     const round = S.data.orderTop[conv] ? roundOf(mk.mid, conv) : 0;
-    const ask = askOf(mk, conv);
-    return (round ? `第 ${round} 轮回答` : '回答') + (ask ? ` · 问「${ask}」` : '') + ` · ${time}`;
+    return {label:round ? '第 ' + round + ' 轮回答' : '回答', ask:askOf(mk, conv) || ''};
+  }
+  function markTime(mk) {
+    const d = new Date(mk.t);
+    const pad = n => String(n).padStart(2, '0');
+    return pad(d.getMonth()+1) + '-' + pad(d.getDate()) + ' ' + pad(d.getHours()) + ':' + pad(d.getMinutes());
+  }
+  function sidebarIndex() {
+    const folders = new Map(), rows = new Map(), defaults = new Map();
+    for (const el of document.querySelectorAll(PROJECT)) {
+      const id = el.dataset.appActionSidebarProjectId;
+      const label = el.dataset.appActionSidebarProjectLabel?.trim();
+      if (id && label) {
+        folders.set(id, label);
+        const flag = el.dataset.appActionSidebarProjectDefault ?? el.dataset.isDefault;
+        defaults.set(id, flag == null ? isDefaultName(label) : flag !== 'false');
+      }
+    }
+    for (const row of document.querySelectorAll(THREAD)) {
+      const project = projectOf(row)?.dataset.appActionSidebarProjectId;
+      const name = row.dataset.appActionSidebarThreadTitle || row.dataset.threadTitle || row.ariaLabel;
+      // 同一对话还可能出现在置顶或最近列表，优先使用项目下的行。
+      for (const id of [row.dataset.sidebarArchiveThreadId, row.dataset.appActionSidebarThreadId.split(':').pop()]) {
+        if (id && (project || !rows.has(id))) rows.set(id, {project, name});
+      }
+    }
+    return {folders, rows, defaults};
+  }
+  // 目录由宿主提供，标记只决定目录下显示哪些对话。同名项目按稳定 ID 分开。
+  function folderTree(convs) {
+    const {folders, rows, defaults} = sidebarIndex();
+    const tasks = [];
+    const tree = new Map();
+    const byLabel = new Map();
+    function folder(key, label) {
+      if (!tree.has(key)) tree.set(key, {key, label, children:[]});
+      return tree.get(key);
+    }
+    for (const [id, label] of folders) {
+      if (!defaults.get(id)) folder('folder:' + id, label);
+      byLabel.set(label, byLabel.has(label) ? null : id);
+    }
+    // 侧栏中的对话按原顺序显示，折叠项目和未加载的旧对话使用保存的归属。
+    const remaining = new Set(convs);
+    const ordered = [...rows.keys()].filter(id => remaining.delete(id));
+    for (const conv of [...ordered, ...remaining]) {
+      const saved = S.data.routes[conv];
+      const row = rows.get(conv);
+      const project = row?.project || saved?.project || byLabel.get(saved?.label);
+      const label = folders.get(project) || saved?.label;
+      const name = row?.name?.trim() || conversationTitle(conv);
+      // 项目收起后侧栏可能卸载子项，保留上次确认的名称和归属。
+      if ((row?.name && name !== saved?.title) || (project && label &&
+          (project !== saved?.project || label !== saved?.label))) {
+        S.data.routes[conv] = {...saved, title:name, project, label};
+        scheduleSave();
+      }
+      if (!label || (defaults.get(project) ?? isDefaultName(label))) {
+        tasks.push({conv, name});
+      } else {
+        const key = project ? 'folder:' + project : 'legacy:' + label;
+        folder(key, label).children.push({conv, name});
+      }
+    }
+    return {projects:[...tree.values()], tasks};
+  }
+  // 无默认标识时仅匹配完整工作区名，避免把包含“默认”的普通项目误归为任务。
+  function isDefaultName(label) {
+    return /^(?:\d+[\s._-]+)?(?:(?:z-?code|codex|chatgpt|dsh)\s*)?(?:默认(?:工作区|项目)?|default(?:[ _-](?:workspace|project))?)$/i.test(label?.trim() || '');
   }
   function panelGroups() {
     if (!S.all) return [S.conv];
     return Object.keys(S.data.marks).filter((c) => marksOf(c).length)
       .sort((a, b) => (b === S.conv) - (a === S.conv) || marksOf(b).at(-1).t - marksOf(a).at(-1).t);
+  }
+  function restoreFolds(migrate = false) {
+    try {
+      const saved = safeParse(localStorage.getItem(foldKey));
+      const legacy = migrate ? safeParse(sessionStorage.getItem(foldKey)) : null;
+      const ids = Array.isArray(saved) ? saved : legacy;
+      S.defaultFolds = !Array.isArray(ids);
+      S.folded = new Set(Array.isArray(ids) ? ids.filter(id => typeof id === 'string') : []);
+      // 旧版未分组的键可能与对话 ID 重名。存在同名对话时保留对话偏好。
+      if (!S.data.marks.other?.length && S.folded.delete('other')) S.folded.add(TASKS);
+      // 旧版会在每个窗口各存一份。已有的本地设置优先，包括明确展开全部的空数组。
+      if (Array.isArray(legacy) && (Array.isArray(saved) || saveFolds())) {
+        sessionStorage.removeItem(foldKey);
+      }
+    } catch { toast('暂时无法读取本地折叠状态'); }
+  }
+  function saveFolds() {
+    try {
+      S.defaultFolds = false;
+      localStorage.setItem(foldKey, JSON.stringify([...S.folded]));
+      return true;
+    } catch {
+      toast('折叠状态未能保存到本地，请检查存储空间');
+      return false;
+    }
+  }
+  function prepareFolds(groups) {
+    const conversations = groups.map(g => g.conv);
+    const keys = ui.folders.projects.filter(f => f.children.length).map(f => f.key);
+    if (S.defaultFolds) S.folded = new Set(conversations);
+    // 上一版用单独的标识合并空文件夹，整栏收起后无需再显示数量提示。
+    if (S.folded.delete('folders:empty') && keys.every(k => S.folded.has(k))) S.folded.add(PROJECTS);
+    const valid = new Set([PROJECTS, TASKS, ...conversations, ...keys]);
+    for (const {conv, marks} of groups) for (const mk of marks) valid.add(turnKey(conv, mk));
+    for (const id of S.folded) if (!valid.has(id)) S.folded.delete(id);
+  }
+  function toggleFold(key) {
+    if (ui.colorTarget) closePalette();
+    // 首次在当前对话收起一轮时，保留全部对话中标题默认收起的偏好。
+    if (S.defaultFolds && !S.all) {
+      S.folded = new Set(Object.keys(S.data.marks).filter(id => marksOf(id).length));
+    }
+    const fold = !S.folded.has(key);
+    if (fold) S.folded.add(key);
+    else S.folded.delete(key);
+    saveFolds();
+    for (const refresh of ui.foldButtons) refresh();
+    return fold;
+  }
+  // 标题只控制本栏的可见性。右侧按钮批量操作本栏内的文件夹和对话。
+  function appendCategory(key, label, entries, marks, present) {
+    const projects = key === PROJECTS;
+    const prefix = projects ? 'cbkm-projects' : 'cbkm-tasks';
+    const section = h('section', 'cbkm-category ' + prefix);
+    const header = h('div', 'cbkm-category-head');
+    const toggle = h('button', 'cbkm-category-title ' + prefix + '-toggle', label);
+    const bulk = toolIcon('cbkm-category-bulk ' + prefix + '-bulk', '', [
+      ['M3 5h9M3 12h9M3 19h9'], ['M16 8l3-3 3 3M16 16l3 3 3-3']
+    ]);
+    const body = h('div', 'cbkm-category-body');
+    body.id = prefix + '-items';
+    toggle.setAttribute('aria-controls', body.id);
+    bulk.setAttribute('aria-controls', body.id);
+    header.append(toggle, bulk);
+    section.append(header, body);
+    ui.list.append(section);
+    const keys = projects
+      ? entries.flatMap(f => f.children.length ? [f.key, ...f.children.map(c => c.conv)] : [])
+      : entries.map(c => c.conv);
+    const turns = new Set();
+    for (const conv of keys) {
+      for (const mk of marks.get(conv) || []) turns.add(turnKey(conv, mk));
+    }
+    toggle.disabled = !entries.length;
+    bulk.disabled = !entries.length;
+    function updateButtons() {
+      const open = entries.length > 0 && !S.folded.has(key);
+      toggle.setAttribute('aria-expanded', String(open));
+      toggle.title = (open ? '收起' : '展开') + label + '栏';
+      const collapse = open && keys.every(id => !S.folded.has(id)) && ![...turns].some(id => S.folded.has(id));
+      bulk.dataset.action = collapse ? 'collapse' : 'expand';
+      bulk.title = (collapse ? '收起' : '展开') + '全部' + label;
+      bulk.setAttribute('aria-label', bulk.title);
+      bulk.querySelector('path:last-child').setAttribute('d', collapse
+        ? 'M16 5l3 3 3-3M16 19l3-3 3 3'
+        : 'M16 8l3-3 3 3M16 16l3 3 3-3');
+    }
+    function display() {
+      body.hidden = !entries.length || S.folded.has(key);
+      body.replaceChildren();
+      if (!body.hidden) entries.forEach((entry, i) => {
+        if (projects) appendFolder(entry, i, marks, present, body);
+        else appendGroup(entry.conv, entry.name, marks.get(entry.conv), present, 'task-' + i, body);
+      });
+    }
+    ui.foldButtons.push(updateButtons);
+    updateButtons();
+    display();
+    toggle.addEventListener('click', () => {
+      toggleFold(key);
+      display();
+      ui.placePanel();
+    });
+    bulk.addEventListener('click', () => {
+      if (ui.colorTarget) closePalette();
+      const collapse = bulk.dataset.action === 'collapse';
+      S.folded.delete(key);
+      if (!collapse) for (const id of turns) S.folded.delete(id);
+      for (const id of keys.length ? keys : [key]) {
+        if (collapse) S.folded.add(id);
+        else S.folded.delete(id);
+      }
+      saveFolds();
+      updateButtons();
+      display();
+      ui.placePanel();
+      // 仅滚动标记列表，避免展开后停在原列表的中间或带动宿主对话。
+      const top = section.getBoundingClientRect().top - ui.list.getBoundingClientRect().top;
+      if (top < 0 || (!collapse && top > ui.list.clientHeight / 2)) ui.list.scrollTop += top - 6;
+    });
+  }
+  function appendFolder({key, label, children}, index, marks, present, container) {
+    const section = h('div', 'cbkm-folder');
+    const button = h('button', 'cbkm-folder-row');
+    const icon = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+    icon.setAttribute('viewBox', '0 0 24 24');
+    icon.setAttribute('aria-hidden', 'true');
+    const path = document.createElementNS(icon.namespaceURI, 'path');
+    icon.append(path);
+    button.append(icon, h('span', 'cbkm-folder-name', label));
+    button.title = label;
+    section.append(button);
+    container.append(section);
+    const body = h('div', 'cbkm-folder-items');
+    const count = h('span', 'cbkm-folder-count', children.length + ' 个对话');
+    if (children.length) button.append(count);
+    function display(fold) {
+      path.setAttribute('d', fold
+        ? 'M3 10h18M5 4h4l3 3h7a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2Z'
+        : 'M3 18V6a2 2 0 0 1 2-2h4l3 3h6a2 2 0 0 1 2 2v2M3 18l2.5-6a2 2 0 0 1 2-1.2H21a1 1 0 0 1 1 1.4l-2.6 6.2A2.5 2.5 0 0 1 17 20H5a2 2 0 0 1-2-2Z');
+      if (!children.length) return;
+      button.setAttribute('aria-expanded', String(!fold));
+      body.hidden = fold;
+      count.hidden = !fold;
+      body.replaceChildren();
+      if (!fold) children.forEach(({conv, name}, i) =>
+        appendGroup(conv, name, marks.get(conv), present, index + '-' + i, body));
+    }
+    button.disabled = !children.length;
+    display(button.disabled || S.folded.has(key));
+    if (button.disabled) return;
+    body.id = 'cbkm-folder-' + index;
+    button.setAttribute('aria-controls', body.id);
+    button.addEventListener('click', () => {
+      display(toggleFold(key));
+      ui.placePanel();
+    });
+    section.append(body);
+  }
+  function appendGroup(conv, name, marks, present, index, container) {
+    const section = h('div', 'cbkm-section');
+    const button = h('button', 'cbkm-group');
+    if (conv === S.conv) button.setAttribute('aria-current', 'true');
+    button.append(h('span', 'cbkm-group-name', name), h('span', 'cbkm-group-count', marks.length + ' 条'));
+    const body = h('div', 'cbkm-group-items');
+    body.id = 'cbkm-group-' + index;
+    button.setAttribute('aria-controls', body.id);
+    function displayGroup(fold) {
+      button.setAttribute('aria-expanded', String(!fold));
+      button.title = (fold ? '展开' : '折叠') + ' · ' + name;
+      body.hidden = fold;
+      if (fold) body.replaceChildren();
+      else appendTurns(conv, marks, present, body);
+    }
+    displayGroup(S.folded.has(conv));
+    button.addEventListener('click', () => {
+      displayGroup(toggleFold(conv));
+      ui.placePanel();
+    });
+    section.append(button, body);
+    container.appendChild(section);
   }
   function renderPanel(sig, present) {
     if (!sig) sig = panelSig();
@@ -1652,6 +2781,9 @@ button{font:inherit;color:inherit;cursor:pointer;background:none;border:0;paddin
     present = present || new Set(getMessages().map((m) => m.id));
     const groups = panelGroups().map((conv) => ({conv, marks: sortedMarks(conv)}));
     const total = groups.reduce((n, g) => n + g.marks.length, 0);
+    // 渲染时不要回写，避免旧窗口用尚未同步的标记覆盖另一窗口的偏好。
+    ui.foldButtons = [];
+    if (S.all) prepareFolds(groups);
     ui.pcount.textContent = String(total);
     ui.current.setAttribute('aria-pressed', String(!S.all));
     ui.all.setAttribute('aria-pressed', String(S.all));
@@ -1663,18 +2795,55 @@ button{font:inherit;color:inherit;cursor:pointer;background:none;border:0;paddin
     ui.list.textContent = '';
     ui.clearBtn.textContent = S.all ? '全部清空' : '清空';
     delete ui.clearBtn.dataset.warn;
-    if (!total) {
+    if (!total && !S.all) {
       ui.list.appendChild(h('div', 'cbkm-empty', '还没有标记。\n选中文字后点「标记」或「写想法」。想保留整段时，点「标记这段」。'));
     }
-    for (const { conv, marks } of groups) {
-      if (S.all) ui.list.appendChild(h('div', 'cbkm-group', groupName(conv)));
-      appendItems(conv, marks, present);
-    }
+    if (S.all) {
+      const marks = new Map(groups.map(group => [group.conv, group.marks]));
+      appendCategory(PROJECTS, '项目', ui.folders.projects, marks, present);
+      appendCategory(TASKS, '任务', ui.folders.tasks, marks, present);
+    } else appendTurns(S.conv, groups[0].marks, present, ui.list);
     ui.placePanel();
   }
-  function appendItems(conv, marks, present) {
-    for (let i = 0; i < marks.length; i++) {
-      const mk = marks[i];
+  function appendTurns(conv, marks, present, container) {
+    const turns = new Map();
+    marks.forEach((mk, i) => {
+      const key = turnKey(conv, mk);
+      if (!turns.has(key)) turns.set(key, []);
+      turns.get(key).push({mk, i, time:markTime(mk)});
+    });
+    for (const [key, entries] of turns) {
+      const {label, ask} = turnInfo(entries.find(e => e.mk.ask)?.mk || entries[0].mk, conv);
+      const times = new Set(entries.map(e => e.time));
+      const section = h('div', 'cbkm-turn');
+      const button = h('button', 'cbkm-turn-toggle');
+      const heading = h('span', 'cbkm-turn-heading');
+      heading.append(h('span', 'cbkm-turn-label', label));
+      if (times.size === 1) heading.append(h('span', 'cbkm-turn-time', entries[0].time));
+      heading.append(h('span', 'cbkm-group-count', entries.length + ' 条'));
+      button.append(heading);
+      if (ask) button.append(h('span', 'cbkm-turn-ask', '问「' + ask + '」'));
+      const body = h('div', 'cbkm-turn-items');
+      body.id = (container.id || 'cbkm-current') + '-turn-' + entries[0].i;
+      button.setAttribute('aria-controls', body.id);
+      function display(fold) {
+        button.setAttribute('aria-expanded', String(!fold));
+        button.title = (fold ? '展开' : '收起') + label + (ask ? ' · 问「' + ask + '」' : '');
+        body.hidden = fold;
+        body.replaceChildren();
+        if (!fold) appendItems(conv, entries, present, body, times.size > 1);
+      }
+      display(S.folded.has(key));
+      button.addEventListener('click', () => {
+        display(toggleFold(key));
+        ui.placePanel();
+      });
+      section.append(button, body);
+      container.append(section);
+    }
+  }
+  function appendItems(conv, entries, present, container, showTime) {
+    for (const {mk, i, time} of entries) {
       const item = h('div', 'cbkm-item');
       item.dataset.id = mk.id;
       item.dataset.conv = conv;
@@ -1688,8 +2857,17 @@ button{font:inherit;color:inherit;cursor:pointer;background:none;border:0;paddin
       const body = h('div', 'cbkm-body');
       // 消息在页面里、却对不上原文 → 标「原文有改动」；消息没渲染出来（长对话）不算
       const orphan = conv === S.conv && present.has(mk.mid) && !S.resolved.has(mk.id) && S.showHighlight;
-      body.appendChild(h('div', 'cbkm-meta', metaOf(mk, conv) + (orphan ? ' · 原文有改动' : '')));
-      body.appendChild(h('div', 'cbkm-snip', snippet(mk.q)));
+      const meta = [showTime && time, orphan && '原文有改动'].filter(Boolean).join(' · ');
+      if (meta) body.appendChild(h('div', 'cbkm-meta', meta));
+      if (mk.shots?.length) {
+        const badge=h('button','cbkm-shot-saved','✓ 已保存截图 · '+mk.shots.length+' 张');
+        badge.title='点击预览截图';
+        badge.setAttribute('aria-haspopup','dialog');
+        body.appendChild(badge);
+      }
+      const preview = h('div','cbkm-snip',mk.cuts?.length ? excerpt(mk) : snippet(mk.q));
+      if (mk.cuts?.length) preview.title = preview.textContent;
+      body.appendChild(preview);
       const note = h('button', 'cbkm-note' + (mk.note ? ' filled' : ''), mk.note || '＋ 写想法');
       note.title = mk.note ? '编辑我的想法' : '写想法';
       body.appendChild(note);
@@ -1698,7 +2876,7 @@ button{font:inherit;color:inherit;cursor:pointer;background:none;border:0;paddin
       del.title = '删除这个标记';
       del.dataset.act = 'del';
       item.appendChild(del);
-      ui.list.appendChild(item);
+      container.appendChild(item);
     }
   }
   function updateLauncher() {
@@ -1707,9 +2885,11 @@ button{font:inherit;color:inherit;cursor:pointer;background:none;border:0;paddin
   }
   function panelSig(present) {
     present = present || new Set(getMessages().map((m) => m.id));
-    return JSON.stringify([S.conv, S.all, S.showHighlight, panelGroups().map((conv) =>
-      [conv, groupName(conv), marksOf(conv).map((mk) => [mk.id, mk.note, mk.color, conv === S.conv &&
-        (S.resolved.has(mk.id) ? 'r' : present.has(mk.mid) ? 'x' : '-'), metaOf(mk, conv)])])]);
+    const convs = panelGroups();
+    ui.folders = S.all ? folderTree(convs) : null;
+    return JSON.stringify([S.conv, S.all, S.showHighlight, ui.folders, convs.map((conv) =>
+      [conv, groupName(conv), marksOf(conv).map((mk) => [mk.id, mk.note, mk.color, mk.cuts, mk.shots, conv === S.conv &&
+        (S.resolved.has(mk.id) ? 'r' : present.has(mk.mid) ? 'x' : '-'), mk.t, turnKey(conv, mk), turnInfo(mk, conv)])])]);
   }
   function onListClick(e) {
     const item = e.target.closest('.cbkm-item');
@@ -1717,6 +2897,11 @@ button{font:inherit;color:inherit;cursor:pointer;background:none;border:0;paddin
     const conv = item.dataset.conv;
     const mk = marksOf(conv).find((m) => m.id === item.dataset.id);
     if (!mk) return;
+    const badge=e.target.closest('.cbkm-shot-saved');
+    if (badge) {
+      if (e.isTrusted) openViewer(badge,mk.shots);
+      return;
+    }
     const number = e.target.closest('.cbkm-num');
     if (number) return togglePalette(number, {conv, id: mk.id, color: mk.color});
     const note = e.target.closest('.cbkm-note');
@@ -1727,6 +2912,7 @@ button{font:inherit;color:inherit;cursor:pointer;background:none;border:0;paddin
     jumpToMark(conv, mk);
   }
   function onClearClick() {
+    if (confirmImages(panelGroups())) return;
     if (!panelGroups().some(c => marksOf(c).length)) { toast(S.all ? '还没有标记' : '本对话还没有标记'); return; }
     if (ui.clearBtn.dataset.warn === '1') { clearAll(); return; }
     ui.clearBtn.dataset.warn = '1';
@@ -1780,6 +2966,103 @@ button{font:inherit;color:inherit;cursor:pointer;background:none;border:0;paddin
     }
   }
   // 选中文字后的弹窗
+  function toolIcon(cls,label,paths) {
+    const button = h('button',cls);
+    button.type = 'button';
+    button.title = label;
+    button.setAttribute('aria-label',label);
+    const ns = 'http://www.w3.org/2000/svg';
+    const svg = document.createElementNS(ns,'svg');
+    svg.setAttribute('viewBox','0 0 24 24');
+    svg.setAttribute('aria-hidden','true');
+    for (const [d,fill='none',stroke='currentColor',width=1.8] of paths) {
+      const part = document.createElementNS(ns,'path');
+      part.setAttribute('d',d);
+      part.setAttribute('fill',fill);
+      part.setAttribute('stroke',stroke);
+      part.setAttribute('stroke-width',width);
+      svg.appendChild(part);
+    }
+    button.appendChild(svg);
+    return button;
+  }
+  // 直接复制用户看到的选文，包括跨段换行，不使用标记摘录或省略后的文字。
+  async function copySelection(text) {
+    if (!text) return;
+    let copied = false;
+    try {
+      await navigator.clipboard.writeText(text);
+      copied = true;
+    } catch {
+      // 部分内嵌窗口不提供 Clipboard API。只为这一次复制提供纯文本。
+      function onCopy(e) {
+        if (!e.clipboardData) return;
+        e.clipboardData.setData('text/plain',text);
+        e.preventDefault();
+        e.stopImmediatePropagation();
+        copied = true;
+      }
+      if (window.getSelection()?.toString() === text) {
+        window.addEventListener('copy',onCopy,true);
+        try { copied = document.execCommand('copy') && copied; }
+        catch { copied = false; }
+        finally { window.removeEventListener('copy',onCopy,true); }
+      }
+    }
+    if (lifetime.signal.aborted) return;
+    if (copied && window.getSelection()?.toString() === text) window.getSelection().removeAllRanges();
+    toast(copied ? '已复制' : '复制未成功，请按 Ctrl + C');
+  }
+
+  function buildSelectionTools() {
+    const ribbon = 'M5.5 20.5V5a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v15.5L12 16z';
+    const mark = toolIcon('cbkm-mark','标记',[[ribbon]]);
+    const copy = toolIcon('cbkm-copy','复制',[
+      ['M9 8h10a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H9a2 2 0 0 1-2-2V10a2 2 0 0 1 2-2Z'],
+      ['M4 16H3a1 1 0 0 1-1-1V4a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2v1']
+    ]);
+    copy.title = '复制选中文字';
+    const withNote = toolIcon('cbkm-mark-note','写想法',[
+      ['M9 16c0-3-3.3-3.6-3.3-8a6.3 6.3 0 0 1 12.6 0c0 4.4-3.3 5-3.3 8Z','#ffdf27','#d68e00',1.5],
+      ['M10 9l2 2 2-2M12 11v4','none','#c87500',1.55],
+      ['M9.5 19h5M11 22h2'],['M1 8h1.6M21.4 8H23M2.4 2.6l1.3 1.1M20.3 3.7l1.3-1.1','none','#ffbc00',1.7]
+    ]);
+    const paragraph = toolIcon('cbkm-mark-paragraph','标记这段',[
+      ['M3.5 3h17M3.5 6.5h13M3.5 10h9'],
+      ['M7 13.5h10V22l-5-3-5 3Z']
+    ]);
+    ui.omit = toolIcon('cbkm-omit','省略',[['M4 12h.1M12 12h.1M20 12h.1','none','currentColor',3.6]]);
+    ui.unmark = toolIcon('cbkm-unmark','取消高亮',[
+      [ribbon],['M3 3l18 18','none','var(--bg)',4.8],['M3 3l18 18','none','currentColor',2]
+    ]);
+    ui.unmark.title = '取消高亮（删除整条标记和想法）';
+    ui.omit.hidden = ui.unmark.hidden = true;
+    ui.shotButton = toolIcon('cbkm-shot','截图',[
+      ['M9 6a3 3 0 1 1-6 0 3 3 0 0 1 6 0ZM9 18a3 3 0 1 1-6 0 3 3 0 0 1 6 0Z'],
+      ['M8.2 8.1 20.8 20.5M8.2 15.9 20.8 3.5']
+    ]);
+    ui.shotButton.title = '框选截图并标记选文';
+    ui.shotButton.hidden = true;
+    ui.selPop.append(mark,copy,withNote,paragraph,ui.shotButton,ui.omit,ui.unmark);
+    ui.selPop.addEventListener('mousedown',e=>e.preventDefault());
+    ui.selPop.addEventListener('click',e=>{
+      const action = e.target.closest('button');
+      if (![mark,copy,withNote,paragraph,ui.shotButton,ui.omit,ui.unmark].includes(action) || action.hidden) return;
+      const selection = S.selTarget;
+      hideSelPop();
+      if (!selection) return;
+      const {msg,range} = selection;
+      if (range.collapsed || !msg.el.contains(range.commonAncestorContainer) ||
+          isStreamed(msg.el) || messageFromNode(range.startContainer)?.id !== msg.id) return;
+      if (action === ui.shotButton) { if (e.isTrusted) beginShot(selection); return; }
+      if (action === copy) return copySelection(selection.text);
+      if (action === ui.omit || action === ui.unmark) return editHighlight(selection,action === ui.unmark);
+      const target = action === paragraph ? paragraphRange(range,msg.el) : range;
+      if (target) markRange(msg,target,action === withNote);
+      else toast('没有找到段落，请重新选中文字');
+    });
+  }
+
   function hideSelPop() {
     if (ui.anchor === ui.color) closePalette();
     ui.selPop.style.display = 'none';
@@ -1787,14 +3070,16 @@ button{font:inherit;color:inherit;cursor:pointer;background:none;border:0;paddin
   }
   let selecting = false;
   function updateSelPop() {
-    if (selecting || lifetime.signal.aborted) return;
+    if (selecting || ui.viewer || ui.removal || ui.shotJob || lifetime.signal.aborted) return;
     const sel = window.getSelection();
     if (!sel || sel.isCollapsed || !sel.rangeCount) return hideSelPop();
     const range = sel.getRangeAt(0);
     const msg = messageFromNode(range.startContainer);
     if (!msg || isStreamed(msg.el) || !msg.el.contains(range.endContainer)) return hideSelPop();
     if (!sel.toString().trim()) return hideSelPop();
-    S.selTarget = { msg, range: range.cloneRange() };
+    const hit = selectedMark(msg,range);
+    ui.omit.hidden = ui.unmark.hidden = !hit;
+    S.selTarget = {msg,range:range.cloneRange(),hit,text:sel.toString()};
     const rects = range.getClientRects();
     const last = rects[rects.length - 1] || range.getBoundingClientRect();
     ui.selPop.style.display = 'flex';
@@ -1839,8 +3124,12 @@ button{font:inherit;color:inherit;cursor:pointer;background:none;border:0;paddin
 
   // ===== 事件 =====
   function onPageMutation() {
+    ui.updatePopup?.();
     if (!S.loaded) return;
-    if (document.querySelector('[data-is-streaming="true"]')) return;
+    if (document.querySelector('[data-is-streaming="true"]')) {
+      if (S.panelOpen && S.all && panelSig() !== S.panelSig) renderPanel();
+      return;
+    }
     checkConv();                          // 桌面版切换对话不改网址，只能从页面变化里发现
     observeOrder();
     refreshHighlights();
@@ -1871,6 +3160,8 @@ button{font:inherit;color:inherit;cursor:pointer;background:none;border:0;paddin
     resumeJump();
   }
   function onConvChange(id) {
+    closeViewer();
+    if (!ui.removal?.started) closeDelete();
     closeEditor();
     hideSelPop();
     delete ui.host.dataset.located;
@@ -1914,6 +3205,8 @@ button{font:inherit;color:inherit;cursor:pointer;background:none;border:0;paddin
     try { prepareSession(); } catch { toast('无法恢复本地标记，请检查存储空间后重试', true); return; }
     await loadData();
     if (!baseline || lifetime.signal.aborted) return;
+    window.cbkmScreenshot?.('read');
+    restoreFolds(true);
     S.loaded = true;
     S.showHighlight = S.data.settings.highlight !== false;
     S.conv = currentConvId();
@@ -1930,6 +3223,11 @@ button{font:inherit;color:inherit;cursor:pointer;background:none;border:0;paddin
     fullRefresh();
 
     listen(window, 'storage', (e) => {
+      if (e.key === foldKey && e.storageArea === localStorage) {
+        restoreFolds();
+        if (S.panelOpen) renderPanel();
+        return;
+      }
       if (e.key !== DATA_KEY || S.rev !== S.savedRev) return;
       loadData().then(() => { S.showHighlight = S.data.settings.highlight !== false; fullRefresh(); });
     });
@@ -1937,7 +3235,7 @@ button{font:inherit;color:inherit;cursor:pointer;background:none;border:0;paddin
     listen(document, 'mousedown', e => { if (e.button === 0 && !ui.host.contains(e.target)) { selecting = true; hideSelPop(); } }, true);
     listen(document, 'mouseup', e => { selecting = false; if (!ui.host.contains(e.target)) setTimeout(updateSelPop, 0); }, true);
     listen(window, 'blur', () => { selecting = false; closePalette(); hideSelPop(); });
-    listen(document, 'keyup', (e) => { if (e.key === 'Escape') { if (ui.anchor) closePalette(); else { hideSelPop(); setPanel(false); } return; } if (!ui.host.contains(e.target)) setTimeout(updateSelPop, 0); });
+    listen(document, 'keyup', (e) => { if (ui.viewer || ui.removal || performance.now()<ui.skipDialogKey) return; if (e.key === 'Escape') { if (ui.anchor) closePalette(); else { hideSelPop(); setPanel(false); } return; } if (!ui.host.contains(e.target)) setTimeout(updateSelPop, 0); });
     listen(document, 'selectionchange', () => {
       const sel = window.getSelection();
       if (!sel || sel.isCollapsed) hideSelPop();
@@ -1953,7 +3251,8 @@ button{font:inherit;color:inherit;cursor:pointer;background:none;border:0;paddin
       if (moTimer) return;
       moTimer = setTimeout(() => { moTimer = 0; onPageMutation(); }, 150);
     });
-    ui.observer.observe(document.body, { childList: true, subtree: true });
+    ui.observer.observe(document.body, { childList:true, subtree:true, attributes:true,
+      attributeFilter:['aria-modal','hidden','open','data-is-default','data-app-action-sidebar-project-default','data-app-action-sidebar-project-label','data-app-action-sidebar-thread-title','data-thread-title'] });
     ui.poll = setInterval(checkConv, URL_POLL_MS);
     if (window.navigation) listen(window.navigation, 'navigate', () => setTimeout(checkConv, 100));
     document.documentElement.setAttribute('data-cbkm', 'ready');

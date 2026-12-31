@@ -53,7 +53,7 @@ try {
   const first = 'document.querySelector("[data-row-id=\\"2\\"] p")';
   await page.ev(first+'.dispatchEvent(new MouseEvent("mouseover",{bubbles:true}))');
   assert.ok(await page.ev('!'+query('.cbkm-hover')+' && !'+query('.cbkm-selpop')+'.offsetWidth'));
-  assert.equal(await page.ev('Array.from('+shadow+'.querySelectorAll(".cbkm-selpop button:not(.cbkm-color)"), b=>b.textContent).join("/")'),'标记/写想法/标记这段');
+  assert.equal(await page.ev('Array.from('+shadow+'.querySelectorAll(".cbkm-selpop button:not(.cbkm-color):not([hidden])"),b=>b.getAttribute("aria-label")).join("/")'),'标记/复制/写想法/标记这段');
   const partial=async()=>{
     await page.ev('(()=>{const t='+first+'.firstChild;getSelection().setBaseAndExtent(t,2,t,4);document.dispatchEvent(new MouseEvent("mouseup",{bubbles:true}))})()');
     await page.wait(query('.cbkm-selpop')+'.offsetWidth>0');
@@ -128,6 +128,7 @@ try {
   await page.wait(query('.cbkm-item[data-conv=sess_B]')+'?.offsetWidth>0',3000);
   assert.ok(await page.ev(query('.cbkm-editor')+'.hidden && !'+query('.cbkm-list')+'.textContent.includes("想法甲")'));
   await click('.cbkm-all');
+  await click('.cbkm-projects-bulk');
   await page.wait(query('.cbkm-item[data-conv=sess_A]')+'?.offsetWidth>0');
   assert.ok(!existsSync(file));
   await click('.cbkm-export');
