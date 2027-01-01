@@ -39,3 +39,11 @@
 [3.0](https://github.com/lanche0915/conversation-bookmarks/releases/tag/v3.0) 首次提供 ChatGPT 和 ZCode 双版本及 Markdown 导出。
 
 [2.0](https://github.com/lanche0915/conversation-bookmarks/releases/tag/v2.0) 增加跨项目跳转、长对话定位和 Windows 安装包。[1.0](https://github.com/lanche0915/conversation-bookmarks/releases/tag/v1.0) 支持在 ChatGPT 当前对话中标记和跳转。
+
+## 使用与再发布
+
+**个人使用、学校教学和企业内部办公均免费。** 分享原版请发[官方下载链接](https://github.com/lanche0915/conversation-bookmarks/releases/latest)，请勿将安装包转存到下载站或网盘对外分发。
+
+两款桌面助手和仓内浏览器扩展的自有代码可供学习和自用修改。免费发布非商业改版时，请显著注明原作者兰彻，链接本仓库，标明非官方身份与实际改动，并按相同条款公开对应源码和构建说明。不得仅换名搬运、闭源再发布或未经书面授权用于商业产品。
+
+[软件许可全文](./LICENSE) · [商业授权](./COMMERCIAL.md) · [素材许可](./ASSETS-LICENSE.md) · [第三方组件](./THIRD-PARTY.md)
