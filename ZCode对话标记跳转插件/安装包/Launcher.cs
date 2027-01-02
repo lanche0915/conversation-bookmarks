@@ -9,7 +9,7 @@ using System.Threading;
 
 [assembly: AssemblyTitle("ZCode 对话标记")]
 [assembly: AssemblyProduct("ZCode 对话标记")]
-[assembly: AssemblyVersion("3.7.1.0")]
+[assembly: AssemblyVersion("3.7.5.0")]
 internal class Launcher {
     [DllImport("user32.dll")]
     private static extern IntPtr SetThreadDpiAwarenessContext(IntPtr context);

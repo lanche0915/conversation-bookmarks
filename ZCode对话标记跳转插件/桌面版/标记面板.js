@@ -379,7 +379,6 @@
     const frac = scrollable ? sc.scrollTop / (sc.scrollHeight - sc.clientHeight) : 0;
     const last = S.data.orderPos[conv];
     const changed = mergeOrder(orderOf(conv), cur, frac, last);
-    if (changed && orderOf(conv).every(m => /^\d+$/.test(m.id))) orderOf(conv).sort((a,b) => Number(a.id)-Number(b.id));
     // 翻到过对话最顶部（或整个对话一屏就放得下），才算数得清「这是第几轮回答」
     if (!S.data.orderTop[conv] && (!scrollable || sc.scrollTop <= 4) && atFirstTurn(sc)) { S.data.orderTop[conv] = true; scheduleSave(); }
     if (changed || typeof last !== 'number' || Math.abs(last - frac) > 0.05) {
@@ -387,40 +386,43 @@
       scheduleSave();
     }
   }
-  // 把当前 DOM 里看到的一段连续消息，合并进已知顺序表；返回是否有新增
+  // 页面顺序优先。即使消息全都见过，展开过程记录后也可能需要纠正旧顺序。
   function mergeOrder(ex, cur, frac, lastFrac) {
-    const pos = new Map(ex.map((m, i) => [m.id, i]));
-    if (cur.every((m) => pos.has(m.id))) return false;
-    if (!ex.length) { ex.push(...cur); return true; }
-    let first = -1, last = -1;
-    cur.forEach((m, i) => { if (pos.has(m.id)) { if (first < 0) first = i; last = i; } });
-    if (first < 0) {
+    const old = new Map(ex.map(m => [m.id, m]));
+    const pos = new Map(cur.map((m, i) => [m.id, i]));
+    let last = -1, ordered = old.size === ex.length;
+    for (const id of old.keys()) {
+      if (!pos.has(id)) continue;
+      if (pos.get(id) <= last) ordered = false;
+      last = pos.get(id);
+    }
+    if (ordered && cur.every(m => old.has(m.id))) return false;
+    const out = [];
+    if (last < 0) {
       // 一个都不认识：在顶部就放前面、在底部就放后面；否则和上次看到的位置比，这次更靠上就放前面
       const atTop = frac <= 0.002, atBottom = frac >= 0.998;
       const before = atTop && !atBottom ? true : atBottom && !atTop ? false : typeof lastFrac === 'number' && frac < lastFrac;
-      if (before) ex.unshift(...cur); else ex.push(...cur);
-      return true;
-    }
-    const out = [];
-    let k = 0;
-    if (first > 0) {
-      const anchor = pos.get(cur[first].id);
-      out.push(...ex.slice(0, anchor), ...cur.slice(0, first));
-      k = anchor;
-    }
-    for (let i = first; i <= last; i++) {
-      const m = cur[i];
-      if (pos.has(m.id)) {
-        const p = pos.get(m.id);
-        while (k < p) out.push(ex[k++]);
-        if (k === p) { out.push(ex[k++]); }
-        else out.push(m);
-      } else {
-        out.push(m);
+      if (before) out.push(...cur);
+      out.push(...old.values());
+      if (!before) out.push(...cur);
+      // 两页没有共同消息时，仅在各页行号本身都递增时用它拼接，不能反转已知的页面顺序。
+      const increasing = rows => rows.every((m,i) => /^\d+$/.test(m.id) && Number.isSafeInteger(+m.id) &&
+        (!i || +rows[i-1].id < +m.id));
+      if (old.size && increasing(ex) && increasing(cur)) out.sort((a,b) => +a.id - +b.id);
+    } else {
+      // 遇到共同消息就按页面顺序补齐它之前的内容。已提前放入的消息跳过，
+      // 未加载的历史仍留在原有邻居之间，避免把后续轮次夹进过程记录与正文。
+      let next = 0;
+      for (const m of old.values()) {
+        const i = pos.get(m.id);
+        if (i === undefined) { out.push(m); continue; }
+        if (i < next) continue;
+        while (next <= i || (next < cur.length && !old.has(cur[next].id))) {
+          const row = cur[next++];
+          out.push(old.get(row.id) || row);
+        }
       }
     }
-    if (last < cur.length - 1) out.push(...cur.slice(last + 1));
-    while (k < ex.length) out.push(ex[k++]);
     ex.length = 0;
     ex.push(...out);
     return true;
@@ -430,7 +432,9 @@
     const i = order.findIndex((m) => m.id === mid);
     if (i < 0) return 0;
     let r = 0;
-    for (let k = 0; k <= i; k++) if (order[k].role === 'assistant') r++;
+    for (let k = 0; k <= i; k++) {
+      if (order[k].role === 'assistant' && order[k-1]?.role !== 'assistant') r++;
+    }
     return r;
   }
   // 旧版允许反复标记同一位置。只合并显示，保留原始记录，直到用户主动删除这组标记。
@@ -1654,7 +1658,7 @@ button{font:inherit;color:inherit;cursor:pointer;background:none;border:0;paddin
     } catch (e) { console.warn('[对话标记] 高亮样式没能挂上', e); }
     const host = h('div');
     host.id = HOST_ID;
-    host.dataset.version = '3.7.1';
+    host.dataset.version = '3.7.5';
     const shadow = host.attachShadow({ mode: 'open' });
     try {
       const sheet = new CSSStyleSheet();
@@ -2399,9 +2403,12 @@ button{font:inherit;color:inherit;cursor:pointer;background:none;border:0;paddin
     for (let k = i - 1; k >= 0; k--) if (order[k].role === 'user' && order[k].t) return order[k].t;
     return null;
   }
-  // 用对话与原消息标识保存折叠偏好。加载更早的历史时，显示的轮次可能变化。
+  // 同一提问后的过程消息与正文共用最后一条回复的折叠键，沿用旧版正文的偏好。
   function turnKey(conv, mk) {
-    return 'turn:' + JSON.stringify([conv, mk.role, mk.mid]);
+    const order = orderOf(conv);
+    let i = mk.role === 'assistant' ? order.findIndex(m => m.id === mk.mid) : -1;
+    while (i >= 0 && order[i+1]?.role === 'assistant') i++;
+    return 'turn:' + JSON.stringify([conv, mk.role, order[i]?.id ?? mk.mid]);
   }
   function turnInfo(mk, conv) {
     if (mk.role === 'user') return {label:'我的提问', ask:''};
@@ -2791,7 +2798,7 @@ button{font:inherit;color:inherit;cursor:pointer;background:none;border:0;paddin
     const convs = panelGroups();
     ui.folders = S.all ? folderTree(convs) : null;
     return JSON.stringify([S.conv, S.all, S.showHighlight, ui.folders, convs.map((conv) =>
-      [conv, groupName(conv), marksOf(conv).map((mk) => [mk.id, mk.note, mk.color, mk.cuts, mk.shots, conv === S.conv &&
+      [conv, groupName(conv), sortedMarks(conv).map((mk) => [mk.id, mk.note, mk.color, mk.cuts, mk.shots, conv === S.conv &&
         (S.resolved.has(mk.id) ? 'r' : present.has(mk.mid) ? 'x' : '-'), mk.t, turnKey(conv, mk), turnInfo(mk, conv)])])]);
   }
   function onListClick(e) {

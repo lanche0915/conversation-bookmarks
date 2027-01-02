@@ -209,6 +209,58 @@ try {
     assert.deepEqual(await p.ev('('+data+')['+JSON.stringify(id)+']'),items);
   });
   console.log('通过相同提问分轮、单条和多条折叠、时间、原编号、重载及两种视图同步');
+  await run(async cdp=>{
+    const p=await newPage(cdp,site.base+'/desk?threads=A:1');
+    const id=z?'sess_A':'A', user=z?'1':'A-u-0', answer=z?'2':'msg_A-a-0', thought=z?'129':'progress';
+    const rec=mid=>({id:mid,role:mid===user||mid==='later'?'user':'assistant'});
+    const marks=[['end',answer,4,'第二段'],['start',answer,0,'第一段'],['early',thought,0,'过程记录']]
+      .map(([id,mid,s,q],i)=>({id,mid,s,e:s+q.length,q,pre:'',role:'assistant',t:i+1,note:'想法'+i}));
+    // 旧表已认识全部消息，过程记录错排到正文和未加载的后续消息之后。
+    const old={marks:{[id]:marks},orderTop:{[id]:true},order:{[id]:[user,answer,'later',thought].map(rec)}};
+    await p.ev('localStorage.removeItem('+fold+');localStorage.setItem('+JSON.stringify(key)+','+JSON.stringify(JSON.stringify(old))+')');
+    await p.ev(`(()=>{
+      if(!${z})document.getElementById('side-A').click();
+      const list=document.querySelector(${z}?'[data-v4-timeline-scroll]':'[data-turn-transcript]');
+      const row=(mid,text,role)=>${z}
+        ? '<div data-row-id="'+mid+'" class="group/'+role+'-row"><div data-conversation-selectable="true">'+text+'</div></div>'
+        : '<div data-history-message-id="'+mid+'"><span data-conversation-role="'+role+'"></span>'+text+'</div>';
+      list.innerHTML=row('${user}','示例问题','user')+'<div id="activity" data-turn-activity-window ${z?'':'hidden'}>'+
+        row('${thought}','过程记录','assistant')+'</div>'+row('${answer}','第一段 第二段','assistant');
+      window.cbkmSaveMarkdown=id=>window.exported=document.getElementById('cbkm-root').takeMarkdown(id);
+    })()`);
+    await injectSession(p.session,loadScript());
+    await p.wait('document.getElementById("cbkm-root")?.dataset.conv==='+JSON.stringify(id));
+    await click(p,'.cbkm-launcher');
+    const ids='Array.from('+root+'.querySelectorAll(".cbkm-item"),e=>e.dataset.id)';
+    assert.deepEqual(await p.ev(ids),['early','start','end']);
+    assert.deepEqual(await p.ev('Array.from('+root+'.querySelectorAll(".cbkm-turn-label"),e=>e.textContent)'),['第 1 轮回答']);
+    await p.ev('document.getElementById("activity").hidden=false');
+    const badges='Array.from('+root+'.querySelectorAll(".cbkm-badge"),e=>[e.getBoundingClientRect().top,e.textContent])';
+    await p.wait(badges+'.length===3',3000);
+    assert.equal(await p.ev(badges+'.sort((a,b)=>a[0]-b[0])[0][1]'),'🔖1');
+    // 保持面板打开，模拟客户端用同一组 ID 重排节点。
+    await p.ev('document.getElementById("activity").parentNode.append(document.getElementById("activity"))');
+    await p.wait(ids+'.join()==="start,end,early"',3000);
+    await p.ev('(()=>{const a=document.getElementById("activity");a.previousElementSibling.before(a)})()');
+    await p.wait(ids+'.join()==="early,start,end"',3000);
+    const button=await p.ev(root+'.querySelector(".cbkm-export").getBoundingClientRect().toJSON()');
+    await p.click(button.x+button.width/2,button.y+button.height/2);
+    await p.wait('!!window.exported',3000);
+    assert.match(await p.ev('window.exported'),/标记 1\s+> 过程记录[\s\S]+标记 2\s+> 第一段[\s\S]+标记 3\s+> 第二段/);
+    await p.ev('document.getElementById("activity").remove()');
+    await p.wait(badges+'.length===2',3000);
+    assert.deepEqual(await p.ev(ids),['early','start','end']);
+    const order='JSON.parse(localStorage.getItem('+JSON.stringify(key)+')).order.'+id+'.map(m=>m.id)';
+    await p.wait(order+'[1]==='+JSON.stringify(thought),3000);
+    assert.deepEqual(await p.ev(order),[user,thought,answer,'later']);
+    assert.deepEqual(await p.ev('('+data+')['+JSON.stringify(id)+']'),marks);
+    await p.reload();
+    if(!z)await p.ev('document.getElementById("side-A").click()');
+    await p.wait('document.getElementById("cbkm-root")?.dataset.conv==='+JSON.stringify(id));
+    await click(p,'.cbkm-launcher');
+    assert.deepEqual(await p.ev(ids),['early','start','end']);
+  });
+  console.log('通过思考过程与正文的旧顺序修复、角标、分组、折叠和 Markdown 导出');
   console.log('通过空目录、同名项目、旧标记归属、实时改名、四键独立折叠及禁用状态');
 } finally {
   await site.close();

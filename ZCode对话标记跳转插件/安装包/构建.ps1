@@ -41,7 +41,7 @@ try {
     if ($LASTEXITCODE -ne 0) { throw '启动器编译失败' }
     & "$work\Bin\makensis.exe" /INPUTCHARSET UTF8 /V2 "/DWORK=$work" "/DNODEEXE=$nodeExe" "$PSScriptRoot\Setup.nsi"
     if ($LASTEXITCODE -ne 0) { throw '安装包编译失败' }
-    Get-FileHash "$root\ZCode-Bookmarks-3.7.1-Setup-x64.exe"
+    Get-FileHash "$root\ZCode-Bookmarks-3.7.5-Setup-x64.exe"
 } finally {
     $path = (Resolve-Path -LiteralPath $work).Path
     if ((Split-Path -Parent $path) -eq $root -and (Split-Path -Leaf $path) -match '^\.build-[a-f0-9]{32}$') {

@@ -255,7 +255,7 @@
       const ids = new Set(list.map(m => m.id));
       for (const m of marks[key]) if (!ids.has(m.id)) list.push(m);
       list.sort((a, b) => a.t - b.t);
-      if (order[key]?.length) mergeOrder(orderOf(target), order[key], orderPos[key], orderPos[target]);
+      if (order[key]?.length) mergeOrder(orderOf(target), order[key], orderPos[key], orderPos[target], false);
       if (orderTop[key]) orderTop[target] = true;
       if (orderPos[target] == null && orderPos[key] != null) orderPos[target] = orderPos[key];
       if (route && !routes[target]) routes[target] = route;
@@ -297,19 +297,24 @@
     if (heading) return heading.getAttribute('data-conversation-role') || '';
     return row.querySelector('[data-user-message-bubble]') ? 'user' : 'assistant';
   }
-  // 页面里当前看得见的消息，按先后顺序。
-  // 桌面版切换对话后，旧对话的 DOM 还留在页面里（只是不可见），所以一律只认看得见的
-  function collectMessages() {
+  // 仅排序时读取当前对话折叠区里的消息位置。高亮、选文和跳转仍只认可见原文。
+  function collectMessages(includeActivity = false) {
     const out = [];
-    for (const node of document.querySelectorAll(WEB_MSG_SEL)) {
+    for (const node of document.querySelectorAll(DESK_ROW_SEL + ', ' + WEB_MSG_SEL)) {
+      if (node.matches(DESK_ROW_SEL)) {
+        if (!isVisible(node)) {
+          if (!includeActivity || !node.closest('[data-turn-activity-window]') ||
+              !isVisible(node.closest('[data-turn-transcript]'))) continue;
+          const thread = node.querySelector('[data-response-update-thread]')?.dataset.responseUpdateThread;
+          if (thread && thread !== S.conv) continue;
+        }
+        out.push({ id: node.dataset.historyMessageId, role: deskRole(node), el: node });
+        continue;
+      }
       const id = messageIdOf(node);
       const el = bodyOf(node);
       if (!id || !isVisible(el)) continue;
       out.push({ id, role: roleOf(node), el });
-    }
-    for (const row of document.querySelectorAll(DESK_ROW_SEL)) {
-      if (!isVisible(row)) continue;
-      out.push({ id: row.getAttribute('data-history-message-id'), role: deskRole(row), el: row });
     }
     return out;
   }
@@ -318,7 +323,9 @@
     const map = new Map();
     for (const rec of list) {
       const prev = map.get(rec.id);
-      if (!prev || (!isVisible(prev.el) && isVisible(rec.el))) map.set(rec.id, rec);
+      if (prev && (isVisible(prev.el) || !isVisible(rec.el))) continue;
+      if (prev) map.delete(rec.id);
+      map.set(rec.id, rec);
     }
     return [...map.values()];
   }
@@ -461,7 +468,7 @@
   function observeOrder() {
     const conv = S.conv;
     if (!conv) return;
-    const cur = getMessages().map((m) => ({ id: m.id, role: m.role, t: m.role === 'user' ? snippetOf(m.el, 40) : undefined }));
+    const cur = dedupe(collectMessages(true)).map((m) => ({ id: m.id, role: m.role, t: m.role === 'user' ? snippetOf(m.el, 40) : undefined }));
     if (!cur.length) return;
     const sc = getScroller();
     const scrollable = !!sc && sc.scrollHeight > sc.clientHeight + 1;
@@ -475,40 +482,51 @@
       scheduleSave();
     }
   }
-  // 把当前 DOM 里看到的一段连续消息，合并进已知顺序表；返回是否有新增
-  function mergeOrder(ex, cur, frac, lastFrac) {
-    const pos = new Map(ex.map((m, i) => [m.id, i]));
-    if (cur.every((m) => pos.has(m.id))) return false;
-    if (!ex.length) { ex.push(...cur); return true; }
-    let first = -1, last = -1;
-    cur.forEach((m, i) => { if (pos.has(m.id)) { if (first < 0) first = i; last = i; } });
-    if (first < 0) {
+  // 页面顺序优先。即使消息全都见过，展开过程记录后也可能需要纠正旧顺序。
+  function mergeOrder(ex, cur, frac, lastFrac, fromPage = true) {
+    const old = new Map(ex.map(m => [m.id, m]));
+    // 合并旧版分散记录时，只补缺失项。旧缓存不能推翻已经校正的页面顺序。
+    if (!fromPage) {
+      const index = new Map(ex.map((m,i) => [m.id,i]));
+      let previous = -1;
+      cur = [...new Map(cur.map(m => [m.id, m])).values()].filter(m => {
+        if (!index.has(m.id)) return true;
+        if (index.get(m.id) <= previous) return false;
+        previous = index.get(m.id);
+        return true;
+      });
+      if (cur.every(m => old.has(m.id))) return false;
+    }
+    const pos = new Map(cur.map((m, i) => [m.id, i]));
+    let last = -1, ordered = old.size === ex.length;
+    for (const id of old.keys()) {
+      if (!pos.has(id)) continue;
+      if (pos.get(id) <= last) ordered = false;
+      last = pos.get(id);
+    }
+    if (ordered && cur.every(m => old.has(m.id))) return false;
+    const out = [];
+    if (last < 0) {
       // 一个都不认识：在顶部就放前面、在底部就放后面；否则和上次看到的位置比，这次更靠上就放前面
       const atTop = frac <= 0.002, atBottom = frac >= 0.998;
       const before = atTop && !atBottom ? true : atBottom && !atTop ? false : typeof lastFrac === 'number' && frac < lastFrac;
-      if (before) ex.unshift(...cur); else ex.push(...cur);
-      return true;
-    }
-    const out = [];
-    let k = 0;
-    if (first > 0) {
-      const anchor = pos.get(cur[first].id);
-      out.push(...ex.slice(0, anchor), ...cur.slice(0, first));
-      k = anchor;
-    }
-    for (let i = first; i <= last; i++) {
-      const m = cur[i];
-      if (pos.has(m.id)) {
-        const p = pos.get(m.id);
-        while (k < p) out.push(ex[k++]);
-        if (k === p) { out.push(ex[k++]); }
-        else out.push(m);
-      } else {
-        out.push(m);
+      if (before) out.push(...cur);
+      out.push(...old.values());
+      if (!before) out.push(...cur);
+    } else {
+      // 遇到共同消息就按页面顺序补齐它之前的内容。已提前放入的消息跳过，
+      // 未加载的历史仍留在原有邻居之间，避免把后续轮次夹进过程记录与正文。
+      let next = 0;
+      for (const m of old.values()) {
+        const i = pos.get(m.id);
+        if (i === undefined) { out.push(m); continue; }
+        if (i < next) continue;
+        while (next <= i || (next < cur.length && !old.has(cur[next].id))) {
+          const row = cur[next++];
+          out.push(old.get(row.id) || row);
+        }
       }
     }
-    if (last < cur.length - 1) out.push(...cur.slice(last + 1));
-    while (k < ex.length) out.push(ex[k++]);
     ex.length = 0;
     ex.push(...out);
     return true;
@@ -518,7 +536,9 @@
     const i = order.findIndex((m) => m.id === mid);
     if (i < 0) return 0;
     let r = 0;
-    for (let k = 0; k <= i; k++) if (order[k].role === 'assistant') r++;
+    for (let k = 0; k <= i; k++) {
+      if (order[k].role === 'assistant' && order[k-1]?.role !== 'assistant') r++;
+    }
     return r;
   }
   // 旧版允许反复标记同一位置。只合并显示，保留原始记录，直到用户主动删除这组标记。
@@ -628,7 +648,7 @@
     const state = historyState(sc);
     return state.mounted && !state.loading && !state.more;
   }
-  // “用时”详情收起后，消息仍在当前时间线里，但不参与可见消息的排序和高亮。
+  // “用时”详情收起后，消息仍在当前时间线里，不能直接高亮。
   // 只在主动跳转时按消息 ID 展开它所在的轮次，不触碰其他对话或工具卡片。
   async function revealActivity(sc, mid, nav) {
     if (!sc || !mid) return false;
@@ -1875,7 +1895,7 @@ button{font:inherit;color:inherit;cursor:pointer;background:none;border:0;paddin
     } catch (e) { console.warn('[对话标记] 高亮样式没能挂上', e); }
     const host = h('div');
     host.id = HOST_ID;
-    host.dataset.version = '3.7.4';
+    host.dataset.version = '3.7.5';
     const shadow = host.attachShadow({ mode: 'open' });
     try {
       const sheet = new CSSStyleSheet();
@@ -2620,9 +2640,12 @@ button{font:inherit;color:inherit;cursor:pointer;background:none;border:0;paddin
     for (let k = i - 1; k >= 0; k--) if (order[k].role === 'user' && order[k].t) return order[k].t;
     return null;
   }
-  // 用对话与原消息标识保存折叠偏好。加载更早的历史时，显示的轮次可能变化。
+  // 同一提问后的过程消息与正文共用最后一条回复的折叠键，沿用旧版正文的偏好。
   function turnKey(conv, mk) {
-    return 'turn:' + JSON.stringify([conv, mk.role, mk.mid]);
+    const order = orderOf(conv);
+    let i = mk.role === 'assistant' ? order.findIndex(m => m.id === mk.mid) : -1;
+    while (i >= 0 && order[i+1]?.role === 'assistant') i++;
+    return 'turn:' + JSON.stringify([conv, mk.role, order[i]?.id ?? mk.mid]);
   }
   function turnInfo(mk, conv) {
     if (mk.role === 'user') return {label:'我的提问', ask:''};
@@ -2996,7 +3019,7 @@ button{font:inherit;color:inherit;cursor:pointer;background:none;border:0;paddin
     const convs = panelGroups();
     ui.folders = S.all ? folderTree(convs) : null;
     return JSON.stringify([S.conv, S.all, S.showHighlight, ui.folders, convs.map((conv) =>
-      [conv, groupName(conv), marksOf(conv).map((mk) => [mk.id, mk.note, mk.color, mk.cuts, mk.shots, conv === S.conv &&
+      [conv, groupName(conv), sortedMarks(conv).map((mk) => [mk.id, mk.note, mk.color, mk.cuts, mk.shots, conv === S.conv &&
         (S.resolved.has(mk.id) ? 'r' : present.has(mk.mid) ? 'x' : '-'), mk.t, turnKey(conv, mk), turnInfo(mk, conv)])])]);
   }
   function onListClick(e) {
@@ -3283,7 +3306,7 @@ button{font:inherit;color:inherit;cursor:pointer;background:none;border:0;paddin
     const fresh = S.data.marks.new;
     if (!desktop() && id !== 'new' && fresh?.length && fresh.some((m) => findMessage(m.mid))) {
       marksOf(id).push(...fresh);
-      mergeOrder(orderOf(id), orderOf('new'), 0, undefined);
+      mergeOrder(orderOf(id), orderOf('new'), 0, undefined, false);
       if (S.data.orderTop.new) S.data.orderTop[id] = true;
       delete S.data.marks.new;
       delete S.data.order.new;
