@@ -2,22 +2,32 @@
 
 [返回兰彻的项目集](https://github.com/lanche0915/projects-of-lanche) · [DeepSeek Harness 插件](https://github.com/lanche0915/dsh-plugin-conversation-bookmarks)
 
-## 桌面版源码 4.0.0
-
-在「设置」里启用「整理思绪」并选择独立文件夹。点击当前对话标记计数右边的脑形图标，每条标记会变成一张白色卡片。可以自己连线、拖动、新建和改写卡片，原标记保持不变。详见 [ChatGPT 使用说明](./ChatGPT对话标记跳转插件/使用说明.md#整理思绪) 和 [ZCode 使用说明](./ZCode对话标记跳转插件/使用说明.md#整理思绪)。下方的 3.7.1 安装包不含这项功能。
-
-## Windows 版 3.7.1
+## Windows 版 4.3.1
 
 在长对话里选中一句话，记下当时的想法。以后点击摘录就能回到原文，也可以把整组摘录和想法保存成一份 Markdown 笔记。
 
 | Windows x64 客户端 | 安装包 | 说明与源码 |
 | --- | --- | --- |
-| ChatGPT | [下载 ChatGPT 3.7.1 安装包](https://github.com/lanche0915/conversation-bookmarks/releases/download/v3.7.1/ChatGPT-Bookmarks-3.7.1-Setup-x64.exe) | [使用说明](./ChatGPT对话标记跳转插件/使用说明.md) · [项目目录](./ChatGPT对话标记跳转插件/) |
-| ZCode | [下载 ZCode 3.7.1 安装包](https://github.com/lanche0915/conversation-bookmarks/releases/download/v3.7.1/ZCode-Bookmarks-3.7.1-Setup-x64.exe) | [使用说明](./ZCode对话标记跳转插件/使用说明.md) · [项目目录](./ZCode对话标记跳转插件/) |
+| ChatGPT | [下载 ChatGPT 4.3.1 安装包](https://github.com/lanche0915/conversation-bookmarks/releases/download/v4.3.1/ChatGPT-Bookmarks-4.3.1-Setup-x64.exe) | [使用说明](./ChatGPT对话标记跳转插件/使用说明.md) · [项目目录](./ChatGPT对话标记跳转插件/) |
+| ZCode | [下载 ZCode 4.3.1 安装包](https://github.com/lanche0915/conversation-bookmarks/releases/download/v4.3.1/ZCode-Bookmarks-4.3.1-Setup-x64.exe) | [使用说明](./ZCode对话标记跳转插件/使用说明.md) · [项目目录](./ZCode对话标记跳转插件/) |
 
-[3.7.1 发布说明和 SHA-256 校验值](https://github.com/lanche0915/conversation-bookmarks/releases/tag/v3.7.1) · [ChatGPT 浏览器扩展 2.0](./ChatGPT对话标记跳转插件/使用说明.md#网页版) · [反馈问题](https://github.com/lanche0915/conversation-bookmarks/issues)
+[4.3.1 发布说明和 SHA-256 校验值](https://github.com/lanche0915/conversation-bookmarks/releases/tag/v4.3.1) · [ChatGPT 浏览器扩展 2.0](./ChatGPT对话标记跳转插件/使用说明.md#网页版) · [反馈问题](https://github.com/lanche0915/conversation-bookmarks/issues)
 
-### 3.7.1 使用要点
+### 第一次使用
+
+首次使用时，先在对话里选中文字并点「标记」，再点右侧书签回看。空面板可直接查看「了解脑图、截图和 Obsidian」，也可随时点面板底部的齿轮 →「功能指南」。点指南中的项目会定位到对应开关，是否启用由你决定。
+
+| 可选功能 | 如何开始 |
+| --- | --- |
+| 整理思绪 | 勾选后选择本地文件夹，回到「当前对话」点左下角的「整理思绪」。拖动卡片边缘的圆点连线，双击空白新建，点画布问号查看全部操作。 |
+| 截图 | 勾选后选择图片文件夹，选中文字，点剪刀并拖动框选。 |
+| 接入 Obsidian | 仅在需要与 Obsidian 共用白板时开启。可选择已有库，或退出 Obsidian 后自选位置建库。选定仓库将启用整理思绪。 |
+
+三项功能在新安装时默认关闭。可随时在设置中关闭，已保存的文件会保留。安装包自带脑图组件，离线也能画图，无须自行构建或安装 Obsidian。
+
+整理思绪将当前对话的标记复制成卡片。可以独立编辑和分组，原标记保持不变。旧脑图自动兼容，白板保存为 `.canvas`。请一并备份同目录的 `.cbkm` 辅助数据。详见 [ChatGPT 脑图说明](./ChatGPT对话标记跳转插件/使用说明.md#整理思绪) 和 [ZCode 脑图说明](./ZCode对话标记跳转插件/使用说明.md#整理思绪)。
+
+### 使用要点
 
 - **同一轮回答一起看。** 点击标题就能折叠这轮对话的文字和截图。重新打开面板后，展开状态会保留。
 - **给标记配图。** 在设置中启用截图并选择本地目录，选中文字后点击剪刀即可框选。可以给同一条标记追加多张图，预览时用方向键翻页。导出的 Markdown 引用本机图片，分享时请一并检查图片和路径。

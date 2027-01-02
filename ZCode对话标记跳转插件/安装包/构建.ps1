@@ -27,6 +27,9 @@ New-Item -ItemType Directory -Path $work | Out-Null
 try {
     Get-VerifiedFile 'https://github.com/electron-userland/electron-builder-binaries/releases/download/nsis-3.0.4.1/nsis-3.0.4.1.7z' 'nsis.7z' '9877DF902530F96357D13A7A31AE2B9DF67F48B11FFC9A1700A7C961574EC5FA'
     Get-VerifiedFile 'https://raw.githubusercontent.com/nodejs/node/v24.21.0/LICENSE' 'LICENSE' '5888DBB9A1D2B18F2C3E6C5F6AF1B39DE658372B402A0577B002777F14C62ACE'
+    $notices = Join-Path $root '..'
+    Copy-Item -LiteralPath "$notices\LICENSE" -Destination "$work\Bookmarks-LICENSE.txt"
+    Copy-Item -LiteralPath "$notices\THIRD-PARTY.md" -Destination $work
     & tar.exe -xf "$work\nsis.7z" -C $work
     if ($LASTEXITCODE -ne 0) { throw '无法解压 NSIS' }
     # ICO 目录直接引用安装包目录下的三张 PNG 图标。
@@ -48,7 +51,7 @@ try {
     if ($LASTEXITCODE -ne 0) { throw '启动器编译失败' }
     & "$work\Bin\makensis.exe" /INPUTCHARSET UTF8 /V2 "/DWORK=$work" "/DNODEEXE=$nodeExe" "$PSScriptRoot\Setup.nsi"
     if ($LASTEXITCODE -ne 0) { throw '安装包编译失败' }
-    Get-FileHash "$root\ZCode-Bookmarks-4.0.0-Setup-x64.exe"
+    Get-FileHash "$root\ZCode-Bookmarks-4.3.1-Setup-x64.exe"
 } finally {
     $path = (Resolve-Path -LiteralPath $work).Path
     if ((Split-Path -Parent $path) -eq $root -and (Split-Path -Leaf $path) -match '^\.build-[a-f0-9]{32}$') {

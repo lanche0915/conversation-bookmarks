@@ -173,7 +173,16 @@ try {
     });`);
   await click('.cbkm-launcher');
   await click('.cbkm-all');
-  await page.wait(query('.cbkm-title .cbkm-count + .cbkm-top')+'?.offsetWidth>0');
+  await page.wait(query('.cbkm-panel > .cbkm-top')+'?.offsetWidth>0');
+  const topBounds=async selector=>page.ev(query(selector)+'.getBoundingClientRect().toJSON()');
+  const handle=await topBounds('.cbkm-top'), panel=await topBounds('.cbkm-surface');
+  assert.ok(handle.top>=0 && handle.top<panel.top);
+  assert.ok(Math.abs(handle.left+handle.width/2-panel.left-panel.width/2)<1);
+  await page.mouse('mouseMoved',handle.x+handle.width/2,handle.y+handle.height/2);
+  await page.wait('getComputedStyle('+query('.cbkm-top span')+').opacity==="1"');
+  assert.equal(await page.ev(query('.cbkm-top')+'.textContent'),'回到顶部');
+  assert.ok((await topBounds('.cbkm-top-crest')).width>140);
+  assert.equal((await topBounds('.cbkm-surface')).top,panel.top);
   await page.shot('回到首轮.png');
   await click('.cbkm-top');
   await page.wait('timelineTest.scrollTop<=1 && '+host+'.dataset.panel==="closed"');

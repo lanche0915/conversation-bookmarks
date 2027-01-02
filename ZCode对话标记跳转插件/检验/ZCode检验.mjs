@@ -157,8 +157,8 @@ try {
   console.log('通过 Ctrl + Enter 完成、从第 120 条跳回顶部');
   await open();
   await click('.cbkm-all');
-  await page.ev(query('.cbkm-settings')+'.nextElementSibling.click()');
-  await page.ev(query('.cbkm-settings')+'.nextElementSibling.click()');
+  await page.ev(query('.cbkm-clear')+'.click()');
+  await page.ev(query('.cbkm-clear')+'.click()');
   await page.wait('!'+query('.cbkm-item'));
   await sleep(150);
   await expectSilent();

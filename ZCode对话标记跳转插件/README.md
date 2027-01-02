@@ -1,16 +1,16 @@
 # ZCode 对话标记跳转
 
-[下载 Windows x64 版](https://github.com/lanche0915/conversation-bookmarks/releases/download/v3.7.1/ZCode-Bookmarks-3.7.1-Setup-x64.exe) · [使用说明](./使用说明.md) · [发布说明](https://github.com/lanche0915/conversation-bookmarks/releases/tag/v3.7.1)
+[下载 Windows x64 版](https://github.com/lanche0915/conversation-bookmarks/releases/download/v4.3.1/ZCode-Bookmarks-4.3.1-Setup-x64.exe) · [使用说明](./使用说明.md) · [发布说明](https://github.com/lanche0915/conversation-bookmarks/releases/tag/v4.3.1)
 
-当前源码为 4.0.0，新增[整理思绪脑图](./使用说明.md#整理思绪)。上方的 3.7.1 安装包未包含脑图。
+4.3.1 安装包已内置脑图。打开面板，点底部齿轮 →「功能指南」，可按需开启截图、整理思绪与 Obsidian 接入。脑图可独立使用。设置中可选接入 Obsidian、选择已有仓库或指定位置自动建库。整理思绪可以[与 Obsidian 共用 .canvas 白板](./使用说明.md#和-obsidian-共用一份白板)。脑图支持[白板操作](./使用说明.md#在画布上操作)和[自选连线样式](./使用说明.md#设置连线样式)。面板顶部的白色拉手可回到第一轮，左下角可打开[整理思绪脑图](./使用说明.md#整理思绪)。
 
-3.7.5 起，标记按原文从上到下编号，同一条消息内按选文起点排序。思考过程和最终回答共用同一轮标题。旧标记所在的消息加载后，助手会自动校正顺序，面板、页边角标和 Markdown 导出使用相同编号。上方的 3.7.1 安装包尚未包含此修复。
+3.7.5 起，标记按原文从上到下编号，同一条消息内按选文起点排序。思考过程和最终回答共用同一轮标题。旧标记所在的消息加载后，助手会自动校正顺序，面板、页边角标和 Markdown 导出使用相同编号。
 
 双击桌面上的 **ZCode**。选中文字后，可点「标记」「写想法」或「标记这段」。右侧的颜色圆点可切换七种颜色。拖动 🔖 可改变面板入口的位置，静置一分钟后它会变淡。
 
 安装时自动检查每台显示器的分辨率和 DPI 缩放，不更改系统设置。安装后可在[设置中开启截图](./使用说明.md#截图)，给同一条标记添加多张图片。
 
-只在本次编辑使内容发生变化、仍有标记且设置为「每次退出时询问」时显示退出保存框。点面板顶部「设置」随时切换。助手不会因为缺少调试参数而关闭或重启应用。
+只在本次编辑使内容发生变化、仍有标记且设置为「每次退出时询问」时显示退出保存框。点面板底部的齿轮随时切换。助手不会因为缺少调试参数而关闭或重启应用。
 
 ZCode 版支持从折叠的项目中查找已标记任务。任务未显示在侧栏时，可按提示在一分钟内打开目标任务，助手会继续定位。
 
@@ -38,8 +38,4 @@ node .\检验\弹窗层级检验.mjs
 
 测试使用独立的浏览器目录和模拟对话。冷启动检验用无头浏览器代替客户端。显示缩放检验使用隐藏的退出弹窗，检查 100% 至 300% 的布局和当前屏幕的实际 DPI。
 
-安装包未签名。校验下载文件时，运行 `Get-FileHash .\ZCode-Bookmarks-3.7.1-Setup-x64.exe -Algorithm SHA256`，应与下方一致。
-
-```text
-2464EA8E859AB2CB009416B590A53ABAA3468F8881B0051F0C75CB8E91547D65
-```
+安装包未签名。校验下载文件时，运行 `Get-FileHash .\ZCode-Bookmarks-4.3.1-Setup-x64.exe -Algorithm SHA256`，与[发布页的 SHA-256 校验值](https://github.com/lanche0915/conversation-bookmarks/releases/tag/v4.3.1)核对。

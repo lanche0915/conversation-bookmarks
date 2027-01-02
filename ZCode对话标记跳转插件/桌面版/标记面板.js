@@ -1219,19 +1219,28 @@ button{font:inherit;color:inherit;cursor:pointer;background:none;border:0;paddin
 .cbkm-launcher .cbkm-count{pointer-events:none}
 @media(prefers-reduced-motion:reduce){.cbkm-launcher{transition:none}}
 .cbkm-count{position:absolute;top:-5px;right:-5px;min-width:18px;height:18px;padding:0 5px;border-radius:9px;background:var(--danger);color:#fff;font-size:11px;line-height:18px;text-align:center;font-weight:600}
-.cbkm-panel{position:fixed;-webkit-app-region:no-drag;background:var(--bg);color:var(--fg);border:1px solid var(--line);border-radius:14px;box-shadow:var(--shadow);display:none;flex-direction:column;overflow:auto;z-index:2}
+/* 顶边拉手随面板一起定位，内容在内层滚动，避免裁掉拉手或遮住标题栏。 */
+.cbkm-panel{position:fixed;-webkit-app-region:no-drag;pointer-events:none;color:var(--fg);padding-top:26px;display:none;flex-direction:column;z-index:2}
+.cbkm-surface{display:flex;flex-direction:column;min-height:0;pointer-events:auto;background:var(--bg);border:1px solid var(--line);border-radius:14px;box-shadow:var(--shadow);overflow:auto}
 :host([data-panel="open"]) .cbkm-panel{display:flex}
 .cbkm-head{flex:0 0 auto;display:flex;align-items:center;justify-content:space-between;padding:10px 10px 8px 14px;border-bottom:1px solid var(--line)}
 .cbkm-title{font-size:14px;font-weight:600;display:flex;align-items:center;gap:6px}
 .cbkm-title .cbkm-count{position:static;background:var(--chip);color:var(--chipfg)}
-.cbkm-top{display:grid;place-items:center;width:25px;height:25px;border-radius:50%;background:#e9f0ff;color:#315cb5;box-shadow:inset 0 0 0 1px #537bce2e;transition:background .15s,color .15s}
-.cbkm-top svg{width:17px;height:17px;pointer-events:none;stroke-linecap:round;stroke-linejoin:round;transition:transform .15s}
-:host([data-theme="dark"]) .cbkm-top{background:#293750;color:#b6d2ff;box-shadow:inset 0 0 0 1px #91b9ff38}
-.cbkm-top:is(:hover,:focus-visible),:host([data-theme="dark"]) .cbkm-top:is(:hover,:focus-visible){background:#376bd1;color:#fff}
-.cbkm-top:focus-visible{outline:2px solid #529bee;outline-offset:2px}
-.cbkm-top:hover svg{transform:translateY(-1px)}
-.cbkm-top:active svg{transform:translateY(0)}
-.cbkm-tools{display:flex;gap:4px}
+.cbkm-top{position:absolute;top:0;left:50%;transform:translateX(-50%);width:84px;height:34px;pointer-events:auto;z-index:1;color:#26313b;font-size:12px;font-weight:500;line-height:16px;border-radius:16px}
+.cbkm-top>*{position:absolute;pointer-events:none}
+.cbkm-top-crest{left:50%;bottom:7px;transform:translateX(-50%);width:84px;height:20px;fill:white;filter:drop-shadow(0 -1px 1px #15233118);transition:width .27s,height .27s}
+.cbkm-top-arrow{top:10px;left:calc(50% - 11px);width:22px;height:16px;stroke-linecap:round;stroke-linejoin:round;transition:transform .27s}
+.cbkm-top span{top:7px;left:50%;white-space:nowrap;opacity:0;transform:translate(-50%,5px);transition:opacity .2s,transform .23s}
+.cbkm-top:is(:hover,:focus-visible){width:146px}
+.cbkm-top:is(:hover,:focus-visible) .cbkm-top-crest{width:146px;height:26px}
+.cbkm-top:is(:hover,:focus-visible) .cbkm-top-arrow{transform:translate(-30px,-3px) scale(.82)}
+.cbkm-top:is(:hover,:focus-visible) span{opacity:1;transform:translate(calc(-50% + 10px),0)}
+.cbkm-top:focus-visible{outline:2px solid var(--fg);outline-offset:1px}
+@media(prefers-reduced-motion:reduce){.cbkm-top>*{transition:none}}
+.cbkm-tools{display:flex;align-items:center;gap:3px}
+.cbkm-settings{display:inline-grid;place-items:center;width:30px;height:32px;color:var(--muted);border-radius:8px;flex-shrink:0}
+.cbkm-settings svg{display:block;width:21px;height:21px;transform:translateY(1px);stroke-linecap:round;stroke-linejoin:round}
+.cbkm-settings:hover{background:var(--hover);color:var(--fg)}
 .cbkm-tool{border:1px solid var(--line);background:transparent;color:var(--muted);font-size:12px;padding:3px 8px;border-radius:8px}
 .cbkm-tool:hover{background:var(--hover);color:var(--fg)}
 .cbkm-tool[data-warn="1"]{color:var(--danger);border-color:var(--danger)}
@@ -1327,6 +1336,14 @@ button{font:inherit;color:inherit;cursor:pointer;background:none;border:0;paddin
 .cbkm-head{flex-wrap:wrap;gap:6px}
 .cbkm-settings[aria-expanded=true]{background:var(--hover);color:var(--fg)}
 .cbkm-prefs{padding:12px 14px;border-bottom:1px solid var(--line);font-size:13px;line-height:1.5}
+.cbkm-options-title{display:flex;align-items:center;justify-content:space-between;gap:8px}
+.cbkm-guide[hidden],.cbkm-options[hidden]{display:none}
+.cbkm-prefs .cbkm-guide small{margin:4px 0 10px}
+.cbkm-guide-item{display:block;width:100%;padding:9px 11px;margin:6px 0;text-align:left;background:var(--hover);border:1px solid transparent;border-radius:9px}
+.cbkm-guide-item:is(:hover,:focus-visible){border-color:var(--muted)}
+.cbkm-guide-item span{display:block;font-size:12px;line-height:1.55;color:var(--muted);margin-top:3px}
+.cbkm-empty .cbkm-get-started{display:block;margin-top:12px;font-size:12px;padding:6px 10px}
+.cbkm-prefs:where(:not([hidden]))~.cbkm-list .cbkm-get-started{display:none}
 .cbkm-prefs strong{font-weight:600}
 .cbkm-prefs label{display:flex;align-items:center;gap:7px;cursor:pointer;margin-top:8px}
 .cbkm-prefs input{margin:0;accent-color:var(--fg);width:15px;height:15px}
@@ -1375,9 +1392,8 @@ button{font:inherit;color:inherit;cursor:pointer;background:none;border:0;paddin
 .cbkm-note.filled{font-size:13px;width:100%;color:var(--fg);padding:4px 8px;border-left:3px solid var(--chip);background:color-mix(in srgb,var(--chip) 16%,transparent);border-radius:0 6px 6px 0}
 .cbkm-note.filled::before{content:"我的想法";display:block;font-size:11px;font-weight:600;color:var(--muted)}
 .cbkm-note:hover{color:var(--chipfg);background:var(--chip);border-radius:5px}
-.cbkm-foot{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:10px 12px;flex-wrap:wrap}
-.cbkm-foot>span{margin-right:auto}
-.cbkm-quit{padding:6px 10px;border:1px solid var(--line);border-radius:8px;font-size:12px;color:var(--fg)}
+.cbkm-foot{display:flex;align-items:center;justify-content:flex-end;gap:5px;padding:10px;flex-wrap:wrap}
+.cbkm-quit{padding:6px 8px;border:1px solid var(--line);border-radius:8px;font-size:12px;color:var(--fg)}
 .cbkm-quit:enabled:hover{color:var(--danger);border-color:currentColor}
 .cbkm-quit:disabled{opacity:.6;cursor:wait}
 .cbkm-export,.cbkm-done{font-size:12px;font-weight:600;background:var(--fg);color:var(--bg);padding:7px 12px;border-radius:8px}
@@ -1658,7 +1674,7 @@ button{font:inherit;color:inherit;cursor:pointer;background:none;border:0;paddin
     } catch (e) { console.warn('[对话标记] 高亮样式没能挂上', e); }
     const host = h('div');
     host.id = HOST_ID;
-    host.dataset.version = '4.0.0';
+    host.dataset.version = '4.3.1';
     const shadow = host.attachShadow({ mode: 'open' });
     try {
       const sheet = new CSSStyleSheet();
@@ -1683,11 +1699,23 @@ button{font:inherit;color:inherit;cursor:pointer;background:none;border:0;paddin
     title.appendChild(document.createTextNode('🔖 对话标记'));
     title.appendChild(ui.pcount = h('span', 'cbkm-count', '0'));
     const toStart = toolIcon('cbkm-top','回到当前对话第一轮',[
-      ['M5 4.5h14M6.25 14.25 12 8.5l5.75 5.75M12 9v11','none','currentColor',2.1]
+      ['M3 10l6.7-5.1a2.1 2.1 0 0 1 2.6 0L19 10','none','currentColor',2]
     ]);
-    toStart.title = '回到第一轮';
+    toStart.removeAttribute('title');
+    const arrow = toStart.firstElementChild;
+    arrow.setAttribute('class','cbkm-top-arrow');
+    arrow.setAttribute('viewBox','0 0 22 16');
+    const crest = document.createElementNS(arrow.namespaceURI,'svg');
+    crest.setAttribute('class','cbkm-top-crest');
+    crest.setAttribute('viewBox','0 0 84 20');
+    crest.setAttribute('preserveAspectRatio','none');
+    crest.setAttribute('aria-hidden','true');
+    const curve = document.createElementNS(arrow.namespaceURI,'path');
+    curve.setAttribute('d','M0 20V19C14 19 16 0 32 0H52C68 0 70 19 84 19V20Z');
+    crest.append(curve);
+    toStart.prepend(crest);
+    toStart.append(h('span','','回到顶部'));
     toStart.addEventListener('click',jumpToStart);
-    title.appendChild(toStart);
     head.appendChild(title);
     const tools = h('div', 'cbkm-tools');
     ui.hlBtn = h('button', 'cbkm-tool', '高亮：开');
@@ -1696,10 +1724,13 @@ button{font:inherit;color:inherit;cursor:pointer;background:none;border:0;paddin
     ui.clearBtn.title = '删除本对话的全部标记';
     const closeBtn = h('button', 'cbkm-tool', '✕');
     closeBtn.title = '收起面板';
-    ui.settings = h('button', 'cbkm-tool cbkm-settings', '设置');
+    ui.settings = toolIcon('cbkm-settings','设置',[
+      ['M9.5 3.6 10 2h4l.5 1.6 2.1 1.2 1.7-.4 2 3.5-1.2 1.3v2.4l1.2 1.4-2 3.5-1.7-.4-2.1 1.2L14 19h-4l-.5-1.7-2.1-1.2-1.7.4-2-3.5 1.2-1.4V9.2L3.7 7.9l2-3.5 1.7.4z'],
+      ['M15 10.5a3 3 0 1 1-6 0 3 3 0 1 1 6 0']
+    ]);
     ui.settings.title = '设置保存方式、截图和整理思绪';
     ui.settings.setAttribute('aria-expanded', 'false');
-    tools.append(ui.hlBtn, ui.settings, ui.clearBtn, closeBtn);
+    tools.append(ui.hlBtn, ui.clearBtn, closeBtn);
     head.appendChild(tools);
     ui.list = h('div', 'cbkm-list');
     ui.list.addEventListener('click', onListClick);
@@ -1711,13 +1742,12 @@ button{font:inherit;color:inherit;cursor:pointer;background:none;border:0;paddin
       tabs.appendChild(btn);
     }
     ui.foot = h('div', 'cbkm-foot');
-    ui.scope = h('span');
     ui.export = h('button', 'cbkm-export', '保存为 Markdown');
     ui.export.addEventListener('click', exportMarkdown);
     ui.quit = h('button', 'cbkm-quit', '退出助手');
     ui.quit.title = '按退出时的保存设置处理标记和想法，ZCode 继续运行。';
     ui.quit.addEventListener('click', requestQuit);
-    ui.foot.append(ui.scope, ui.export, ui.quit);
+    ui.foot.append(ui.settings, ui.export, ui.quit);
     host.cbkmExit = {
       sync: syncExitSetting,
       take: id => {
@@ -1737,7 +1767,9 @@ button{font:inherit;color:inherit;cursor:pointer;background:none;border:0;paddin
       dispose,
     };
     listen(window, 'cbkm-export-result', exportResult);
-    ui.panel.append(head, buildSettings(), tabs, ui.list, ui.foot);
+    const surface = h('div','cbkm-surface');
+    surface.append(head, buildSettings(), tabs, ui.list, ui.foot);
+    ui.panel.append(toStart, surface);
     shadow.appendChild(ui.panel);
     ui.hlBtn.addEventListener('click', () => {
       S.showHighlight = !S.showHighlight;
@@ -1775,10 +1807,10 @@ button{font:inherit;color:inherit;cursor:pointer;background:none;border:0;paddin
     label.append(ui.enableShots, document.createTextNode('启用截图'));
     ui.chooseShots = h('button','cbkm-tool cbkm-choose-shots','更改文件夹');
     ui.chooseShots.hidden = true;
-    ui.shotStatus = h('small','cbkm-shot-status','启用后选择截图保存文件夹');
+    ui.shotStatus = h('small','cbkm-shot-status','选择图片文件夹后，选中文字点剪刀即可框选。');
     ui.shotStatus.setAttribute('role','status');
     row.append(label, ui.chooseShots, ui.shotStatus);
-    ui.prefs.append(row);
+    ui.options.append(row);
     function request(type, e) {
       if (!e.isTrusted || ui.shotJob || !window.cbkmScreenshot) return;
       ui.enableShots.checked = !!ui.shotKey;
@@ -1822,7 +1854,7 @@ button{font:inherit;color:inherit;cursor:pointer;background:none;border:0;paddin
         ui.shotButton.hidden = !ui.shotKey;
         ui.shotStatus.textContent = info.error ? '无法读取截图设置' :
           info.missing ? '文件夹不可用，请重新选择' :
-          info.enabled ? '保存到 ' + info.folder : '启用后选择截图保存文件夹';
+          info.enabled ? '保存到 ' + info.folder : '选择图片文件夹后，选中文字点剪刀即可框选。';
         if (S.panelOpen) ui.placePanel();
       },
       commit: commitShot,
@@ -2096,7 +2128,47 @@ button{font:inherit;color:inherit;cursor:pointer;background:none;border:0;paddin
   function buildSettings() {
     ui.prefs = h('div', 'cbkm-prefs');
     ui.prefs.hidden = true;
-    ui.prefs.append(h('strong', '', '退出时保存标记和想法'));
+    const options=ui.options=h('div','cbkm-options');
+    const top=h('div','cbkm-options-title');
+    const guide=h('div','cbkm-guide');
+    const how=h('button','cbkm-tool cbkm-how','功能指南');
+    how.type='button';
+    how.setAttribute('aria-expanded','false');
+    top.append(h('strong', '', '退出时保存标记和想法'),how);
+    options.append(top);
+    guide.hidden=true;
+    guide.append(h('strong','','功能指南'),h('small','','点一项找到对应开关，再自行勾选。关闭后保留已保存的文件。'));
+    function showGuide(open,target){
+      options.hidden=open;
+      guide.hidden=!open;
+      how.setAttribute('aria-expanded',String(open));
+      ui.placePanel();
+      ui.prefs.parentElement.scrollTop=0;
+      if(target){
+        target.scrollIntoView({block:'nearest'});
+        target.focus({preventScroll:true});
+      }
+    }
+    for(const [id,title,detail,selector] of [
+      ['board','整理思绪','选择脑图文件夹，回到「当前对话」点左下角「整理思绪」。标记会变成独立卡片。双击空白新建，拖动卡片边缘圆点连线，点问号查看更多操作。','.cbkm-enable-board'],
+      ['shots','截图','选择图片文件夹，选中对话文字后点剪刀，拖动框选。分享 Markdown 时请一并检查图片与路径。','.cbkm-enable-shots'],
+      ['vault','接入 Obsidian','仅在想用 Obsidian 继续编辑时开启。检测后选已有库，或自选位置新建仓库。脑图右上角可打开同一份白板。','.cbkm-vault-enable']
+    ]){
+      const jump=h('button','cbkm-guide-item cbkm-guide-'+id);
+      jump.type='button';
+      jump.append(h('strong','',title+'  ›'),h('span','',detail));
+      jump.onclick=()=>showGuide(false,ui.prefs.querySelector(selector));
+      guide.append(jump);
+    }
+    const back=h('button','cbkm-tool cbkm-guide-back','返回设置');
+    back.onclick=()=>showGuide(false,how);
+    guide.append(back);
+    how.onclick=()=>showGuide(true,guide.querySelector('button'));
+    ui.openGuide=()=>{
+      if(ui.prefs.hidden)ui.settings.click();
+      showGuide(true);
+    };
+    ui.prefs.append(options,guide);
     ui.choices = [];
     for (const [value, title] of [['ask','每次退出时询问'], ['always','以后都保存，不再询问']]) {
       const choice = h('input');
@@ -2106,7 +2178,7 @@ button{font:inherit;color:inherit;cursor:pointer;background:none;border:0;paddin
       choice.checked = !!exitPolicy?.always === (value === 'always');
       const label = h('label');
       label.append(choice, document.createTextNode(title));
-      ui.prefs.append(label);
+      options.append(label);
       ui.choices.push(choice);
       choice.addEventListener('change', e => {
         if (!e.isTrusted || !choice.checked || ui.change || !exitPolicy) return;
@@ -2122,7 +2194,7 @@ button{font:inherit;color:inherit;cursor:pointer;background:none;border:0;paddin
     }
     ui.prefStatus = h('small');
     ui.prefStatus.setAttribute('role','status');
-    ui.prefs.append(ui.prefStatus);
+    options.append(ui.prefStatus);
     setupShots();
     if (typeof setupBoard === 'function') {
       ui.board=setupBoard({ui,h,toolIcon,uid,toast,token:cbkmImageKey,
@@ -2130,6 +2202,7 @@ button{font:inherit;color:inherit;cursor:pointer;background:none;border:0;paddin
           marks:sortedMarks().map((m,i)=>({id:m.id,text:excerpt(m),number:i+1}))})});
     }
     ui.settings.addEventListener('click', () => {
+      options.hidden=false;guide.hidden=true;how.setAttribute('aria-expanded','false');
       ui.prefs.hidden = !ui.prefs.hidden;
       ui.settings.setAttribute('aria-expanded', String(!ui.prefs.hidden));
       if (!ui.prefs.hidden && !ui.change) readExitSetting();
@@ -2706,9 +2779,7 @@ button{font:inherit;color:inherit;cursor:pointer;background:none;border:0;paddin
     ui.current.setAttribute('aria-pressed', String(!S.all));
     ui.all.setAttribute('aria-pressed', String(S.all));
     ui.clearBtn.title = S.all ? '清空所有对话的标记' : '清空本对话的标记';
-    const scopeText = (S.all ? '全部对话' : '当前对话') + ' · ' + total + ' 条标记';
-    if (ui.board) ui.board.render(scopeText,S.all);
-    else ui.scope.textContent=scopeText;
+    ui.board?.setAllView(S.all);
     ui.export.disabled = !total || !!ui.pendingExport;
     ui.hlBtn.textContent = '高亮：' + (S.showHighlight ? '开' : '关');
     if (ui.colorTarget) closePalette();
@@ -2716,7 +2787,11 @@ button{font:inherit;color:inherit;cursor:pointer;background:none;border:0;paddin
     ui.clearBtn.textContent = S.all ? '全部清空' : '清空';
     delete ui.clearBtn.dataset.warn;
     if (!total && !S.all) {
-      ui.list.appendChild(h('div', 'cbkm-empty', '还没有标记。\n选中文字后点「标记」或「写想法」。想保留整段时，点「标记这段」。'));
+      const empty=h('div','cbkm-empty','还没有标记。\n选中文字后点「标记」或「写想法」。想保留整段时，点「标记这段」。');
+      const start=h('button','cbkm-tool cbkm-get-started','了解脑图、截图和 Obsidian  ›');
+      start.onclick=ui.openGuide;
+      empty.append(start);
+      ui.list.append(empty);
     }
     if (S.all) {
       const marks = new Map(groups.map(group => [group.conv, group.marks]));

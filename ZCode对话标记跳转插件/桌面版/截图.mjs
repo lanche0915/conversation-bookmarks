@@ -77,6 +77,53 @@ export async function writeNew(file,bytes) {
   } catch(e) {await unlink(file).catch(()=>{});throw e;}
 }
 
+// 部分 Windows 加密目录即使同目录也返回 EXDEV。保留旧内容直到新文件刷盘并校验完毕。
+export async function replaceLocal(source,target,expected,isRunning){
+  try{return await rename(source,target);}
+  catch(e){
+    if(e.code!=='EXDEV'||process.platform!=='win32'||path.dirname(source)!==path.dirname(target))throw e;
+  }
+  async function current(){
+    try{
+      const file=await lstat(target);
+      if(!file.isFile()||file.size>32*1024*1024)throw Error('文件无效');
+      return await readFile(target,'utf8');
+    }catch(e){if(e.code==='ENOENT')return null;throw e;}
+  }
+  const next=await readFile(source),old=await current();
+  if(expected!==undefined&&expected!==old)throw Error('文件已变化');
+  if(old===null)await writeNew(target,next);
+  else{
+    const backup=source+'.bak';
+    await writeNew(backup,old);
+    let keep=false;
+    try{
+      if(isRunning&&await isRunning())throw Error('请退出 Obsidian');
+      if(await current()!==old)throw Error('文件已变化');
+      const handle=await open(target,'r+');
+      async function commit(bytes){
+        let offset=0;
+        while(offset<bytes.length){
+          const {bytesWritten}=await handle.write(bytes,offset,bytes.length-offset,offset);
+          if(!bytesWritten)throw Error('文件写入不完整');
+          offset+=bytesWritten;
+        }
+        await handle.truncate(bytes.length);
+        await handle.sync();
+        if(!(await readFile(target)).equals(bytes))throw Error('文件校验失败');
+      }
+      try{await commit(next);}
+      catch(e){
+        keep=true;
+        await commit(Buffer.from(old));
+        keep=false;
+        throw e;
+      }finally{await handle.close();}
+    }finally{if(!keep)await unlink(backup).catch(()=>{});}
+  }
+  await unlink(source).catch(()=>{});
+}
+
 // 更换目录或停用后，旧图仍通过各自的目录编号定位。
 export function createShots(config,choose=chooseFolder) {
   let state={dirs:{},active:null},busy=false;
@@ -113,7 +160,7 @@ export function createShots(config,choose=chooseFolder) {
       await mkdir(path.dirname(config),{recursive:true});
       const tmp=config+'.'+randomUUID()+'.tmp';
       await writeNew(tmp,JSON.stringify(next));
-      try {await rename(tmp,config);}catch(e){await unlink(tmp).catch(()=>{});throw e;}
+      try {await replaceLocal(tmp,config);}catch(e){await unlink(tmp).catch(()=>{});throw e;}
       state=next;
       return 'saved';
     } finally {busy=false;}
