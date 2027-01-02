@@ -23,6 +23,7 @@ import net from 'node:net';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { Cdp, probeDebuggerPort } from './cdp.mjs';
 import { loadScript, watchAndInject, DEFAULT_MATCH } from './注入器.mjs';
+import { createBoards } from './脑图存储.mjs';
 import { createShots } from './截图.mjs';
 import { WINDOWS_UI } from './保存文档.mjs';
 
@@ -342,7 +343,8 @@ export async function main() {
     log('已连上桌面版的调试通道，开始注入…');
     const session = !once && !NO_PROMPT && !pid ? startSession() : null;
     const shots = createShots(path.join(path.dirname(PREF), 'screenshots.json'));
-    const options = { shots, source: loadScript(session), match, log, policy: session,
+    const boards = createBoards(path.join(path.dirname(PREF), 'boards.json'), 'ZCode');
+    const options = { boards, shots, source: loadScript(session), match, log, policy: session,
       setPolicy: always => setSavePolicy(session, always) };
     const watcher = await watchAndInject(cdp, options);
     if (once) {

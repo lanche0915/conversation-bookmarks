@@ -1,0 +1,157 @@
+// 只使用临时浏览器和模拟对话，不读取用户的标记和设置。
+import assert from 'node:assert/strict';
+import path from 'node:path';
+import {spawn} from 'node:child_process';
+import {tmpdir} from 'node:os';
+import {mkdtempSync,rmSync,readFileSync,mkdirSync,readdirSync,existsSync} from 'node:fs';
+import {HERE,sleep,freePort,startServer,newPage,connectBrowser,logPageEvents} from './检验基础.mjs';
+import {watchAndInject} from '../桌面版/注入器.mjs';
+import {createBoards} from '../桌面版/脑图存储.mjs';
+
+const z=existsSync(path.join(HERE,'模拟ZCode.html')),app=z?'ZCode':'ChatGPT';
+const profile=mkdtempSync(path.join(tmpdir(),'cbkm-mind-'));
+const site=await startServer(()=>path.join(HERE,z?'模拟ZCode.html':'模拟桌面版.html'));
+const port=await freePort();
+const child=spawn(process.env.CHROME||'C:/Program Files/Google/Chrome/Application/chrome.exe',
+  ['--headless=new','--remote-debugging-port='+port,'--user-data-dir='+profile,
+  '--no-first-run','--window-size=1200,850','about:blank'],{stdio:'ignore',windowsHide:true});
+let cdp,watch,page;
+try {
+  cdp=await connectBrowser(port);
+  logPageEvents(cdp,true);
+  const folder=path.join(profile,'思绪 测试');
+  mkdirSync(folder);
+  let chosen='';
+  const boards=createBoards(path.join(profile,'board-settings.json'),app,async()=>chosen);
+  watch=await watchAndInject(cdp,{match:url=>url.startsWith(site.base+'/'),boards});
+  page=await newPage(cdp,site.base+'/desk?threads=T:3',{shotsDir:process.env.CBKM_PREVIEW});
+  const host='document.getElementById("cbkm-root")',root=host+'.shadowRoot';
+  const q=(sel,i=0)=>root+'.querySelectorAll('+JSON.stringify(sel)+')['+i+']';
+  const wait=expr=>page.wait(expr,3500);
+  const pos=async(sel,i=0,x=.5,y=.5)=>{
+    await wait(q(sel,i)+'?.getBoundingClientRect().width>0');
+    const r=await page.ev(q(sel,i)+'.getBoundingClientRect().toJSON()');
+    return [r.x+r.width*x,r.y+r.height*y];
+  };
+  const click=async(sel,i=0)=>page.click(...await pos(sel,i));
+  const drag=async([x,y],[x2,y2])=>{
+    await page.mouse('mouseMoved',x,y);
+    await page.mouse('mousePressed',x,y,{button:'left',clickCount:1});
+    for(let i=1;i<=8;i++) await page.mouse('mouseMoved',x+(x2-x)*i/8,y+(y2-y)*i/8,{buttons:1});
+    await page.mouse('mouseReleased',x2,y2,{button:'left',clickCount:1});
+    await sleep(80);
+  };
+  const stored=()=>page.ev('JSON.parse(localStorage.getItem("'+(z?'zcbkmData':'cbkmData')+'")).marks');
+  const saved=()=>wait(q('.mind output')+'?.textContent.includes("已保存")');
+  const file=()=>JSON.parse(readFileSync(path.join(folder,readdirSync(folder).find(f=>f.endsWith('.mind.json'))),'utf8'));
+  await wait('!!'+host);
+  if(!z) await page.ev('document.getElementById("side-T").click()');
+  const conv=z?'sess_A':'T';
+  await wait(host+'.dataset.conv==="'+conv+'"');
+  const sel=z?'[data-row-id="2"] p':'[data-history-message-id="msg_T-a-1"] p';
+  await wait('!!document.querySelector('+JSON.stringify(sel)+')');
+  const text='雨后山路湿滑，出门记得带伞，回家后晾干鞋子。';
+  await page.ev('window.pTest=document.querySelector('+JSON.stringify(sel)+');pTest.textContent='+JSON.stringify(text)+';pTest.scrollIntoView({block:"center"})');
+  await sleep(400);
+  async function mark(a,b) {
+    await page.ev('getSelection().setBaseAndExtent(pTest.firstChild,'+a+',pTest.firstChild,'+b+');document.dispatchEvent(new MouseEvent("mouseup",{bubbles:true}))');
+    await wait(q('.cbkm-selpop')+'.offsetWidth>0');
+    await sleep(65);await click('.cbkm-mark');await sleep(380);
+  }
+  await mark(0,6);await mark(7,13);
+  const before=await stored();
+  assert.equal(before[conv].length,2);
+  await click('.cbkm-launcher');
+  assert.ok(await page.ev(q('.cbkm-brain')+'.disabled'));
+  await click('.cbkm-all');assert.ok(await page.ev(q('.cbkm-brain')+'.hidden'));
+  await click('.cbkm-current');await click('.cbkm-settings');
+  const toggle=async()=>{
+    const ready=()=>wait('!'+q('.cbkm-enable-board')+'.disabled');
+    await ready();await click('.cbkm-enable-board');await ready();
+  };
+  await toggle();assert.ok(await page.ev(q('.cbkm-brain')+'.disabled'));
+  chosen=folder;await toggle();await click('.cbkm-settings');
+  await page.shot('入口.png');
+  await click('.cbkm-brain');await saved();
+  assert.deepEqual(file().cards.map(c=>c.text),[text.slice(0,6),text.slice(7,13)]);
+  assert.equal(file().links.length,0);
+  console.log('通过开关、取消选目录、当前对话自动生成无连线卡片');
+  const node='.mind-stage .x6-node';
+  const a=await pos(node,0);
+  await drag(a,[a[0]-100,a[1]-140]);
+  await saved();
+  assert.ok(file().cards[0].x<-80);
+  await click('.mind-link');
+  await drag(await pos(node,0,.95,.76),await pos(node,1,.09,.24));
+  await saved();assert.equal(file().links.length,1);
+  assert.ok(Math.abs(file().links[0].a.y-.76)<.01);
+  await drag(await pos('.mind-dot',1),await pos(node,1,.14,.82));
+  await saved();assert.ok(Math.abs(file().links[0].b.y-.82)<.02);
+  await click('.mind-link');
+  await click(node);await click('.mind-revise');
+  await page.ev(q('.mind-edit textarea')+'.select()');
+  await page.session.send('Input.insertText',{text:'带防滑鞋'});
+  await click('.mind-done');await click('.mind-add');
+  await page.session.send('Input.insertText',{text:'查看天气预报'});
+  await click('.mind-done');
+  const third=await pos(node,2);
+  await drag(third,[third[0]-60,third[1]+170]);
+  await click('.mind-link');await drag(await pos(node,2,.5,.04),await pos(node,0,.7,.98));
+  await click('.mind-link');await click('.mind-plus');await saved();
+  await page.shot('脑图.png');
+  const current=file();
+  assert.equal(current.links.length,2);
+  assert.equal(current.cards[0].text,'带防滑鞋');
+  assert.equal(current.cards[2].text,'查看天气预报');
+  assert.ok(current.view.zoom>1);
+  await click('.mind-close');await wait('!'+q('.mind'));
+  assert.deepEqual(await stored(),before);
+  await click('.cbkm-brain');await saved();
+  assert.deepEqual(file(),current);
+  const prior=await pos(node,0);
+  await drag([180,550],[224,530]);await saved();
+  const after=await pos(node,0);
+  assert.ok(Math.abs(after[0]-prior[0]-44)<2);
+  assert.ok(Math.abs(file().view.y-current.view.y+20)<2);
+  const doubleClick=async([x,y])=>{
+    await page.click(x,y);
+    await page.mouse('mousePressed',x,y,{button:'left',clickCount:2});
+    await page.mouse('mouseReleased',x,y,{button:'left',clickCount:2});
+  };
+  await doubleClick(after);
+  await wait(q('.mind-edit textarea')+'.offsetWidth>0');
+  assert.equal(await page.ev(q('.mind-edit textarea')+'.value'),'带防滑鞋');
+  await click('.mind-cancel');
+  await doubleClick([150,520]);await click('.mind-cancel');
+  console.log('通过重开后平移、双击编辑和双击空白新建');
+  await click(node,1);await click('.mind-remove');await click('.mind-undo');await saved();
+  assert.deepEqual(file().cards,current.cards);
+  await click('.mind-redo');await click('.mind-close');await wait('!'+q('.mind'));
+  assert.deepEqual(await stored(),before);
+  await click('.cbkm-launcher');await mark(14,21);await click('.cbkm-launcher');
+  await click('.cbkm-brain');await saved();
+  assert.deepEqual(file().cards.map(c=>c.text),['带防滑鞋','查看天气预报',text.slice(14,21)]);
+  assert.equal(file().links.length,1);
+  await click('.mind-close');await wait('!'+q('.mind'));
+  console.log('通过移动、连线、调整端点、编辑、新建、缩放、删除、撤销、重做、增量导入和原标记隔离');
+  const {key}=await boards({type:'info'});
+  const req={conv,key,type:'load'};
+  const data=await boards(req);
+  assert.equal((await boards({...req,conv:'other'})).data,null);
+  const update={...req,...data,type:'save'};
+  update.data.cards[0].text='另一窗口的编辑';
+  await boards(update);
+  assert.equal((await boards(update)).error,'conflict');
+  await click('.cbkm-settings');await toggle();
+  assert.ok(await page.ev(q('.cbkm-brain')+'.disabled'));
+  assert.equal(file().cards[0].text,'另一窗口的编辑');
+  await assert.rejects(boards(req));
+  console.log(app+' 通过分对话存储、写入冲突保护和停用后保留文件');
+} catch(e) {
+  await page?.shot('失败.png').catch(()=>{});
+  throw e;
+} finally {
+  watch?.stop();cdp?.close();child.kill();await site.close();
+  await sleep(450);
+  rmSync(profile,{recursive:true,force:true,maxRetries:4,retryDelay:300});
+}

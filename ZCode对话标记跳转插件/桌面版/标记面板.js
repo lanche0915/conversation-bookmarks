@@ -1658,15 +1658,15 @@ button{font:inherit;color:inherit;cursor:pointer;background:none;border:0;paddin
     } catch (e) { console.warn('[对话标记] 高亮样式没能挂上', e); }
     const host = h('div');
     host.id = HOST_ID;
-    host.dataset.version = '3.7.5';
+    host.dataset.version = '4.0.0';
     const shadow = host.attachShadow({ mode: 'open' });
     try {
       const sheet = new CSSStyleSheet();
-      sheet.replaceSync(UI_CSS);
+      sheet.replaceSync(UI_CSS + (typeof boardCSS==='string'?boardCSS:''));
       shadow.adoptedStyleSheets = [sheet];
     } catch (e) {
       const st = document.createElement('style');
-      st.textContent = UI_CSS;
+      st.textContent = UI_CSS + (typeof boardCSS==='string'?boardCSS:'');
       shadow.appendChild(st);
     }
     ui.host = host; ui.shadow = shadow;
@@ -1697,7 +1697,7 @@ button{font:inherit;color:inherit;cursor:pointer;background:none;border:0;paddin
     const closeBtn = h('button', 'cbkm-tool', '✕');
     closeBtn.title = '收起面板';
     ui.settings = h('button', 'cbkm-tool cbkm-settings', '设置');
-    ui.settings.title = '设置退出时是否询问保存';
+    ui.settings.title = '设置保存方式、截图和整理思绪';
     ui.settings.setAttribute('aria-expanded', 'false');
     tools.append(ui.hlBtn, ui.settings, ui.clearBtn, closeBtn);
     head.appendChild(tools);
@@ -1727,6 +1727,7 @@ button{font:inherit;color:inherit;cursor:pointer;background:none;border:0;paddin
       },
       requested: id => Boolean(id && id === ui.quitId),
       prepare: async () => {
+        if (ui.board && !await ui.board.prepare()) return 'storage';
         if (ui.shotJob || ui.removal?.started) return 'capture';
         if (ui.pendingExport) return 'export';
         if (ui.status.hasAttribute('data-error') && ui.editing) return 'storage';
@@ -2123,10 +2124,16 @@ button{font:inherit;color:inherit;cursor:pointer;background:none;border:0;paddin
     ui.prefStatus.setAttribute('role','status');
     ui.prefs.append(ui.prefStatus);
     setupShots();
+    if (typeof setupBoard === 'function') {
+      ui.board=setupBoard({ui,h,toolIcon,uid,toast,token:cbkmImageKey,
+        snapshot:()=>({conv:S.conv,title:groupName(S.conv,false),
+          marks:sortedMarks().map((m,i)=>({id:m.id,text:excerpt(m),number:i+1}))})});
+    }
     ui.settings.addEventListener('click', () => {
       ui.prefs.hidden = !ui.prefs.hidden;
       ui.settings.setAttribute('aria-expanded', String(!ui.prefs.hidden));
       if (!ui.prefs.hidden && !ui.change) readExitSetting();
+      if (!ui.prefs.hidden) ui.board?.refresh();
       if (!ui.prefs.hidden && !ui.shotJob) window.cbkmScreenshot?.('read');
       ui.placePanel();
     });
@@ -2193,6 +2200,7 @@ button{font:inherit;color:inherit;cursor:pointer;background:none;border:0;paddin
     if (ui.highlightSheet) document.adoptedStyleSheets = document.adoptedStyleSheets.filter(s => s !== ui.highlightSheet);
     delete ui.updatePopup;
     delete ui.host.cbkmSyncPopup;
+    ui.board?.dispose();
     delete ui.host.cbkmExit;
     ui.host.remove();
     document.documentElement.removeAttribute('data-cbkm');
@@ -2243,7 +2251,7 @@ button{font:inherit;color:inherit;cursor:pointer;background:none;border:0;paddin
     // 捕获阶段处理，侧栏和编辑器即使拦截冒泡也能收起面板。原点击仍交给 ZCode。
     listen(window, 'pointerdown', e => {
       const path = e.composedPath();
-      if (ui.viewer || ui.removal || path.includes(editor) || path.includes(ui.palette)) return;
+      if (ui.viewer || ui.removal || ui.board?.isOpen() || path.includes(editor) || path.includes(ui.palette)) return;
       if (S.panelOpen && !path.includes(ui.panel) && !path.includes(ui.launcher)) setPanel(false);
       else if (ui.editing) closeEditor();
     }, true);
@@ -2698,7 +2706,9 @@ button{font:inherit;color:inherit;cursor:pointer;background:none;border:0;paddin
     ui.current.setAttribute('aria-pressed', String(!S.all));
     ui.all.setAttribute('aria-pressed', String(S.all));
     ui.clearBtn.title = S.all ? '清空所有对话的标记' : '清空本对话的标记';
-    ui.scope.textContent = (S.all ? '全部对话' : '当前对话') + ' · ' + total + ' 条标记';
+    const scopeText = (S.all ? '全部对话' : '当前对话') + ' · ' + total + ' 条标记';
+    if (ui.board) ui.board.render(scopeText,S.all);
+    else ui.scope.textContent=scopeText;
     ui.export.disabled = !total || !!ui.pendingExport;
     ui.hlBtn.textContent = '高亮：' + (S.showHighlight ? '开' : '关');
     if (ui.colorTarget) closePalette();
@@ -3098,6 +3108,7 @@ button{font:inherit;color:inherit;cursor:pointer;background:none;border:0;paddin
     if (document.getElementById(HOST_ID)) return;
     buildUi();
     readExitSetting();
+    ui.board?.refresh();
     try { prepareSession(); } catch { toast('无法恢复本地标记，请检查存储空间后重试', true); return; }
     await loadData();
     if (!baseline || lifetime.signal.aborted) return;

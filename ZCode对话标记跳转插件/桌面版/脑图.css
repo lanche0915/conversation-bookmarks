@@ -1,0 +1,46 @@
+.cbkm-foot .cbkm-scope{display:inline-flex;align-items:center;gap:5px;white-space:nowrap}
+.cbkm-brain:not([hidden]){display:grid;place-items:center;border-radius:7px;width:26px;height:26px;color:var(--fg)}
+.cbkm-brain:enabled:hover{background:var(--hover);color:#0e9983}
+.cbkm-brain:disabled{opacity:.36;cursor:default}
+.cbkm-brain svg,.mind-head svg{display:block;width:19px;height:19px;stroke-linejoin:round;stroke-linecap:round}
+.mind{pointer-events:auto;position:fixed;inset:0;margin:auto;width:calc(100vw - 36px);height:calc(100dvh - 36px);max-width:none;max-height:none;border:1px solid #d5dfdf;padding:0;border-radius:16px;overflow:hidden;background:#f5f7f8;color:#202e39;color-scheme:light;box-shadow:0 12px 60px #0b222b38;user-select:none;-webkit-app-region:no-drag;font-size:13px;line-height:1.5}
+.mind[open]{display:flex;flex-direction:column}
+.mind::backdrop{pointer-events:auto;background:#13232f5e}
+.mind-head,.mind-foot,.mind-controls,.mind-actions{display:flex;align-items:center;gap:6px;flex-wrap:wrap}
+.mind-head,.mind-foot{padding:10px 16px;background:white;flex-shrink:0}
+.mind-head{border-bottom:1px solid #dde5e6}
+.mind-head strong{font-size:16px;padding-right:5px}
+.mind-head>svg{color:#087965;width:23px;height:23px}
+.mind-title{color:#637382;flex:1;min-width:60px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;margin-right:12px}
+.mind button{display:inline-flex;gap:4px;align-items:center;justify-content:center;min-height:32px;min-width:32px;padding:5px 10px;border-radius:7px;font-weight:500}
+.mind button[hidden],.mind [hidden]{display:none}
+.mind button:hover:enabled{background:#edf3f4}
+.mind button:disabled{opacity:.4;cursor:default}
+.mind button:focus-visible{outline:2px solid #118b75}
+.mind button[aria-pressed=true]{background:#d5f3ec;color:#046956}
+.mind button.primary{background:#087965;color:white}
+.mind button.primary:hover:enabled{background:#006252}
+.mind button.danger{color:#b63838}
+.mind-controls{gap:3px;padding:0 6px;margin:0 4px;border-inline:1px solid #dde5e6}
+.mind-controls button{padding:4px 7px}
+.mind-work{position:relative;isolation:isolate;min-height:0;flex:1;overflow:hidden}
+.mind-stage{width:100%;height:100%;background-image:radial-gradient(#cfd8dd 1px,transparent 1px);background-size:18px 18px}
+.mind-stage .x6-node rect{filter:drop-shadow(0 3px 3px #21354310)}
+.mind-stage .x6-node:hover rect{stroke:#119781}
+.mind-stage .x6-node text{pointer-events:none}
+.mind-stage.linking .x6-node{cursor:crosshair}
+.mind-stage .x6-edge:hover path:last-child{stroke:#09846e}
+.mind-dot{position:absolute;z-index:3;width:13px;height:13px;border-radius:50%;border:2px solid white;background:#09846e;box-shadow:0 0 0 1px #087965;transform:translate(-50%,-50%);cursor:crosshair}
+.mind-ghost{position:absolute;top:0;left:0;pointer-events:none;z-index:2;height:0;transform-origin:0 0;border-top:2px dashed #087965}
+.mind-foot{border-top:1px solid #dde5e6;justify-content:space-between;font-size:12px;color:#536473;gap:8px;padding-block:7px}
+.mind-foot output{color:#087965}
+.mind-foot output.error{color:#b63838}
+.mind-foot button{padding:4px 7px;min-height:28px}
+.mind-foot .mind-zoom{font-variant-numeric:tabular-nums;min-width:48px}
+.mind-empty{position:absolute;left:50%;top:45%;transform:translate(-50%,-50%);color:#536473;pointer-events:none;text-align:center;font-size:15px}
+.mind-edit{position:absolute;inset:0;display:grid;place-items:center;background:#142e3733;z-index:5}
+.mind-edit section{width:min(500px,90%);background:white;border-radius:14px;box-shadow:0 8px 36px #1027382e;padding:18px}
+.mind-edit textarea{display:block;width:100%;height:min(32vh,290px);resize:vertical;border:1px solid #b4c7c4;outline-color:#087965;border-radius:8px;padding:12px;margin:14px 0;color:#202e39;background:white;font-size:15px;line-height:1.65;user-select:text}
+.mind-actions{justify-content:flex-end}
+.mind-actions span{margin-right:auto;color:#61747d;font-size:12px}
+@media(max-width:830px){.mind{width:100vw;height:100dvh;border-radius:0;border:none}.mind-head,.mind-foot{padding:6px;gap:3px}.mind-title{display:none}.mind-head strong{margin-right:auto}.mind-head button{padding:4px 7px}.mind-controls{border:none;padding:0;margin:0}}

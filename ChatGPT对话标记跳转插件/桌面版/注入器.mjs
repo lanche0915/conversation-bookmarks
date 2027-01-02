@@ -2,6 +2,7 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { createServer } from 'node:net';
 import { join } from 'node:path';
+import { bindBoards } from './脑图存储.mjs';
 import { bindShots } from './截图.mjs';
 import { existsSync, readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
@@ -33,7 +34,14 @@ function popupSignal() {
 export const SCRIPT_PATH = fileURLToPath(new URL('./标记面板.js', import.meta.url));
 const imageKey=randomUUID();
 export const loadScript = (policy = null) => {
-  const source = readFileSync(SCRIPT_PATH, 'utf8');
+  const read = file => readFileSync(new URL(file,import.meta.url),'utf8');
+  const engine = new URL('./.build-x6/x6.js',import.meta.url);
+  const source = `
+    const hasBoardEngine=${existsSync(engine)};
+    function loadBoardEngine(){${existsSync(engine)?read(engine):''}\nreturn X6;}
+    const boardCSS=${JSON.stringify(read('./脑图.css'))};
+    ${read('./脑图.js')}
+    ${readFileSync(SCRIPT_PATH,'utf8')}`;
   return `((cbkmExitPolicy,cbkmImageKey) => {\n${source}\n})(${JSON.stringify(policy)},${JSON.stringify(imageKey)});`;
 };
 
@@ -65,7 +73,7 @@ export const isInjected = (session) => session.evaluate(`!!document.getElementBy
 
 // 连上桌面版后：给现有的对话页面注入，并持续盯着新页面（新窗口、新 webview、壳页面重建）
 // 返回 { count(): 已注入的页面数, stop() }
-export async function watchAndInject(cdp, { source = loadScript(), match = DEFAULT_MATCH, log = () => {}, retryMs = 1500, maxAttempts = 12, shots, save = md => saveMarkdown(md, undefined, shots), policy, setPolicy } = {}) {
+export async function watchAndInject(cdp, { source = loadScript(), match = DEFAULT_MATCH, log = () => {}, retryMs = 1500, maxAttempts = 12, boards, shots, save = md => saveMarkdown(md, undefined, shots), policy, setPolicy } = {}) {
   // 登记的脚本在同一窗口导航后的每个文档里运行，不能沿用首次连接时的地址判断。
   if (match === DEFAULT_MATCH) source = `if (window === window.top && (${DEFAULT_MATCH})(location.href)) {\n${source}\n}`;
   const sessions = new Map();   // targetId → Session
@@ -132,6 +140,7 @@ export async function watchAndInject(cdp, { source = loadScript(), match = DEFAU
         session = await cdp.attach(targetId);
         if (stopped) return;
         await bindExport(session, match, save);
+        if (boards) await bindBoards(session, match, boards, sessions, imageKey);
         if (shots) await bindShots(session, match, shots, sessions, imageKey);
         if (stopped) return;
         session.onEvent(({method, params}) => {

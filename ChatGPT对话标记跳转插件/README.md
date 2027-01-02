@@ -2,7 +2,9 @@
 
 [下载 Windows x64 版 3.7.1](https://github.com/lanche0915/conversation-bookmarks/releases/download/v3.7.1/ChatGPT-Bookmarks-3.7.1-Setup-x64.exe) · [使用说明](./使用说明.md) · [发布说明](https://github.com/lanche0915/conversation-bookmarks/releases/tag/v3.7.1)
 
-当前源码为 3.7.5。标记按原文从上到下编号，同一条消息内按选文起点排序。思考过程和最终回答共用同一轮标题。旧标记所在的消息加载后，助手会自动校正顺序，面板、页边角标和 Markdown 导出使用相同编号。
+当前源码为 4.0.0，新增[整理思绪脑图](./使用说明.md#整理思绪)。上方的 3.7.1 安装包未包含脑图。
+
+3.7.5 起，标记按原文从上到下编号，同一条消息内按选文起点排序。思考过程和最终回答共用同一轮标题。旧标记所在的消息加载后，助手会自动校正顺序，面板、页边角标和 Markdown 导出使用相同编号。
 
 点击标记时，如果原文藏在收起的“用时”详情里，助手会展开对应轮次并定位原文。源码也包含 3.7.3 的旧对话加载修复和 3.7.2 的宠物浮窗重复显示修复。上方的 3.7.1 安装包尚未包含这些改动。
 
@@ -24,7 +26,7 @@
 
 ## 构建与检验
 
-在 Windows x64 上准备 PowerShell 7、带有效签名的 Node.js 24.21.0 x64、.NET Framework 编译器和 Chrome。构建脚本会下载并校验 NSIS 和 Node.js 许可文件。
+在 Windows x64 上准备 PowerShell 7、带有效签名的 Node.js 24.21.0 x64、.NET Framework 编译器和 Chrome。构建脚本会下载并校验 NSIS 和 Node.js 许可文件，并通过 npm ci 按锁文件安装画布依赖。本地调试也可先在 `桌面版/画布` 下执行 `npm ci --ignore-scripts` 和 `npm run build`，生成 `桌面版/.build-x6/`。安装包已包含画布运行组件，使用时无需联网加载画布。
 
 ```powershell
 pwsh -File .\安装包\构建.ps1
@@ -33,6 +35,7 @@ node .\检验\辅助窗口检验.mjs
 node .\检验\冷启动检验.mjs
 node .\检验\显示缩放检验.mjs
 node .\检验\截图检验.mjs
+node .\检验\脑图检验.mjs
 node .\检验\高亮编辑检验.mjs
 node .\检验\折叠持久化检验.mjs
 node .\检验\弹窗层级检验.mjs

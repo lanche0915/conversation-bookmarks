@@ -2,6 +2,10 @@
 
 [返回兰彻的项目集](https://github.com/lanche0915/projects-of-lanche) · [DeepSeek Harness 插件](https://github.com/lanche0915/dsh-plugin-conversation-bookmarks)
 
+## 桌面版源码 4.0.0
+
+在「设置」里启用「整理思绪」并选择独立文件夹。点击当前对话标记计数右边的脑形图标，每条标记会变成一张白色卡片。可以自己连线、拖动、新建和改写卡片，原标记保持不变。详见 [ChatGPT 使用说明](./ChatGPT对话标记跳转插件/使用说明.md#整理思绪) 和 [ZCode 使用说明](./ZCode对话标记跳转插件/使用说明.md#整理思绪)。下方的 3.7.1 安装包不含这项功能。
+
 ## Windows 版 3.7.1
 
 在长对话里选中一句话，记下当时的想法。以后点击摘录就能回到原文，也可以把整组摘录和想法保存成一份 Markdown 笔记。

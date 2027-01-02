@@ -53,9 +53,9 @@ $owner.ShowInTaskbar=$false
 try { [Console]::Write([FolderPicker]::Choose($owner.Handle)) }
 finally { $owner.Dispose() }
 `;
-async function chooseFolder() {
+export async function chooseFolder(title='选择截图保存文件夹') {
   const {stdout}=await promisify(execFile)('powershell.exe',
-    ['-NoProfile','-NonInteractive','-STA','-EncodedCommand',Buffer.from(folderDialog,'utf16le').toString('base64')],
+    ['-NoProfile','-NonInteractive','-STA','-EncodedCommand',Buffer.from(folderDialog.replace('选择截图保存文件夹',title),'utf16le').toString('base64')],
     {windowsHide:true});
   return stdout;
 }
@@ -66,13 +66,13 @@ async function writable(dir) {
   if(!path.isAbsolute(dir)||!(await stat(dir)).isDirectory()) throw Error('截图目录不可用');
   await access(dir,constants.W_OK);
 }
-async function writeNew(file,bytes) {
+export async function writeNew(file,bytes) {
   const handle=await open(file,'wx');
   try {
     try {
       await handle.writeFile(bytes);
       await handle.sync();
-      if((await handle.stat()).size!==Buffer.byteLength(bytes))throw Error('截图不完整');
+      if((await handle.stat()).size!==Buffer.byteLength(bytes))throw Error('文件写入不完整');
     } finally {await handle.close();}
   } catch(e) {await unlink(file).catch(()=>{});throw e;}
 }

@@ -16,6 +16,13 @@ function Get-VerifiedFile($url, $name, $hash) {
     }
     if ((Get-FileHash $file -Algorithm SHA256).Hash -ne $hash) { throw "无法校验 $name" }
 }
+Push-Location -LiteralPath "$root\桌面版\画布"
+try {
+    & npm.cmd ci --ignore-scripts --no-audit --no-fund --prefer-offline
+    if ($LASTEXITCODE -ne 0) { throw '画布依赖安装失败' }
+    & npm.cmd run build
+    if ($LASTEXITCODE -ne 0) { throw '画布构建失败' }
+} finally { Pop-Location }
 New-Item -ItemType Directory -Path $work | Out-Null
 try {
     Get-VerifiedFile 'https://github.com/electron-userland/electron-builder-binaries/releases/download/nsis-3.0.4.1/nsis-3.0.4.1.7z' 'nsis.7z' '9877DF902530F96357D13A7A31AE2B9DF67F48B11FFC9A1700A7C961574EC5FA'
@@ -41,7 +48,7 @@ try {
     if ($LASTEXITCODE -ne 0) { throw '启动器编译失败' }
     & "$work\Bin\makensis.exe" /INPUTCHARSET UTF8 /V2 "/DWORK=$work" "/DNODEEXE=$nodeExe" "$PSScriptRoot\Setup.nsi"
     if ($LASTEXITCODE -ne 0) { throw '安装包编译失败' }
-    Get-FileHash "$root\ZCode-Bookmarks-3.7.5-Setup-x64.exe"
+    Get-FileHash "$root\ZCode-Bookmarks-4.0.0-Setup-x64.exe"
 } finally {
     $path = (Resolve-Path -LiteralPath $work).Path
     if ((Split-Path -Parent $path) -eq $root -and (Split-Path -Leaf $path) -match '^\.build-[a-f0-9]{32}$') {
