@@ -5,13 +5,13 @@
 <p align="center">
   <a href="https://github.com/lanche0915/conversation-bookmarks/releases/latest/download/ChatGPT-Bookmarks-Setup-x64.exe"><strong>↓ 下载 Codex 版</strong></a>　 ·　 <a href="https://github.com/lanche0915/conversation-bookmarks/releases/latest/download/ZCode-Bookmarks-Setup-x64.exe"><strong>↓ 下载 ZCode 版</strong></a>　 ·　 <a href="https://github.com/lanche0915/dsh-plugin-conversation-bookmarks">DeepSeek Harness 插件</a>
 </p>
-<p align="center"><sub>Windows x64 · 4.3.2 · 个人、学校教学和企业内部办公免费 · 无需另装 Node.js 或 Obsidian</sub></p>
+<p align="center"><sub>Windows x64 · 4.3.3 · 个人、学校教学和企业内部办公免费 · 无需另装 Node.js 或 Obsidian</sub></p>
 
 ![整理思绪白板。把两条看似矛盾的观察连到一个问题，再分出验证方法和试行方案。](./ChatGPT对话标记跳转插件/docs/board-4.3.2.png)
 
 **“图书馆明明有空位，为什么总找不到座位？”** 一次调研里，你先标记了“靠窗的座位坐满了”，几轮后又读到“楼上还有不少空位”。打开「整理思绪」，两句话已经变成卡片。把它们拉到一起，补一张自己的猜想，再画出接下来要验证的两件事。
 
-[下载示例白板](https://raw.githubusercontent.com/lanche0915/conversation-bookmarks/main/ChatGPT对话标记跳转插件/docs/library.canvas) · [查看白板操作](./ChatGPT对话标记跳转插件/使用说明.md#在画布上操作) · [查看 4.3.2 更新与校验值](https://github.com/lanche0915/conversation-bookmarks/releases/tag/v4.3.2)
+[下载示例白板](https://raw.githubusercontent.com/lanche0915/conversation-bookmarks/main/ChatGPT对话标记跳转插件/docs/library.canvas) · [查看白板操作](./ChatGPT对话标记跳转插件/使用说明.md#在画布上操作) · [查看 4.3.3 更新与校验值](https://github.com/lanche0915/conversation-bookmarks/releases/tag/v4.3.3)
 
 ## 一句话，三种用法
 

@@ -1,5 +1,6 @@
 // 注入器将此文件和标记面板封装在同一个闭包中。画布只接收摘录副本。
 function setupBoard({ui,h,toolIcon,uid,toast,token,snapshot}) {
+  ui.host.dataset.boardSync='anchor-v1';
   const brain=[
     ['M12 5a3 3 0 0 0-6-.3A4 4 0 0 0 3.6 11a4 4 0 0 0 .6 6.9A4 4 0 0 0 12 18Zm0 0a3 3 0 0 1 6-.3A4 4 0 0 1 20.4 11a4 4 0 0 1-.6 6.9A4 4 0 0 1 12 18Z'],
     ['M6 5q0 3 2.5 3M3.6 11Q7 10 7 14m5-1q-3 0-3 3m9-11q0 3-2.5 3m4.9 3Q17 10 17 14m-5-1q3 0 3 3']
@@ -155,7 +156,7 @@ function setupBoard({ui,h,toolIcon,uid,toast,token,snapshot}) {
     const key=info.key;
     opening=true;update();
     try {
-      const loaded=await request({type:'load',conv,key});
+      const [loaded,identified]=await Promise.all([request({type:'load',conv,key}),identifyMarks(marks)]);
       if(loaded.error) { configure('info'); return toast('无法读取脑图，请检查文件夹或文件内容。原文件已保留。',true); }
       if(!ui.host.isConnected||key!==info.key||ui.host.dataset.conv!==conv) return;
       if(!library) {
@@ -165,7 +166,7 @@ function setupBoard({ui,h,toolIcon,uid,toast,token,snapshot}) {
         ui.shadow.adoptedStyleSheets=[sheet,...ui.shadow.adoptedStyleSheets];
       }
       board=openBoard({
-        Graph:library.Graph,ui,h,toolIcon,uid,entry,title,marks,loaded,
+        Graph:library.Graph,ui,h,toolIcon,uid,entry,title,marks:identified,loaded,
         openExternal:info.obsidian&&info.installed&&info.vault?()=>request({type:'openObsidian',conv,key}):null,
         reload:stamp=>request({type:'load',conv,key,stamp}),
         save:(data,rev)=>request({type:'save',conv,key,data,rev}),
@@ -188,6 +189,58 @@ function setupBoard({ui,h,toolIcon,uid,toast,token,snapshot}) {
       delete ui.host.cbkmBoard;
     }
   };
+}
+
+// 标记 ID 会在取消后重新标记时变化。只把选文位置的摘要放进辅助文件，
+// 不用卡片正文作为身份，避免覆盖编辑或合并不同消息里的相同摘录。
+async function identifyMarks(marks) {
+  const encoder=new TextEncoder();
+  return Promise.all(marks.map(async ({anchor,...m})=>{
+    const digest=await crypto.subtle.digest('SHA-256',encoder.encode(anchor));
+    return {...m,sourceKey:Array.from(new Uint8Array(digest),v=>v.toString(16).padStart(2,'0')).join('')};
+  }));
+}
+
+function reconcileMarks(cards,seen,marks) {
+  const fresh=[],active=new Map(marks.map(m=>[m.id,m]));
+  const byKey=new Map(marks.map(m=>[m.sourceKey,m]));
+  const bound=new Set(), imported=cards.filter(c=>c.number||c.sourceId);
+  let updated=false;
+  function bind(c,m) {
+    bound.add(m.id);
+    if(c.sourceId!==m.id||c.sourceKey!==m.sourceKey||c.number!==m.number||!seen.has(m.id)){
+      c.sourceId=m.id;c.sourceKey=m.sourceKey;c.number=m.number;
+      seen.add(m.id);updated=true;
+    }
+  }
+  for(const c of imported){
+    const m=active.get(c.sourceId);
+    if(m&&!bound.has(m.id))bind(c,m);
+  }
+  for(const c of imported){
+    if(active.has(c.sourceId))continue;
+    const m=byKey.get(c.sourceKey);
+    if(m&&!bound.has(m.id)&&!seen.has(m.id))bind(c,m);
+  }
+  // 老文件没有位置摘要。仅在编号与原摘录唯一匹配时接回旧卡，绝不按文字批量去重。
+  const legacy=new Map();
+  for(const c of imported)if(!c.sourceKey&&c.number){
+    const k=JSON.stringify([c.number,c.text]);
+    legacy.set(k,legacy.has(k)?null:c);
+  }
+  for(const m of marks){
+    if(bound.has(m.id))continue;
+    const c=legacy.get(JSON.stringify([m.number,m.text]));
+    if(c&&!c.sourceKey)bind(c,m);
+    else if(!seen.has(m.id)){
+      fresh.push(m);seen.add(m.id);
+    }
+  }
+  // 已取消的标记保留卡片和连线，不占用后来标记的序号。
+  for(const c of imported)if(c.sourceId&&!active.has(c.sourceId)&&c.number){
+    c.number=null;updated=true;
+  }
+  return {fresh,updated};
 }
 
 function openBoard({Graph,ui,h,toolIcon,uid,entry,title,marks,loaded,save,reload,openExternal,closed}) {
@@ -460,7 +513,8 @@ function openBoard({Graph,ui,h,toolIcon,uid,entry,title,marks,loaded,save,reload
     const map=new Map();
     for(const c of expanded(list)) {
       const id=uid();map.set(c.id,id);
-      cards.push({...c,id,number:null,x:c.x+offset,y:c.y+offset});
+      const {sourceId,sourceKey,...copy}=c;
+      cards.push({...copy,id,number:null,x:c.x+offset,y:c.y+offset});
     }
     for(const l of links.slice()) if(map.has(l.a.card)&&map.has(l.b.card))
       links.push({...l,id:uid(),a:{...l.a,card:map.get(l.a.card)},b:{...l.b,card:map.get(l.b.card)}});
@@ -555,7 +609,7 @@ function openBoard({Graph,ui,h,toolIcon,uid,entry,title,marks,loaded,save,reload
       if(group) {
         el.append(h('span','mind-group-title',c.text||'分组'));back.append(el);
       } else {
-        const tag=h('small','',c.kind==='file'?'文件引用':c.kind==='link'?'网页引用':c.number?'标记 '+String(c.number).padStart(2,'0'):'自建卡');
+        const tag=h('small','',c.kind==='file'?'文件引用':c.kind==='link'?'网页引用':c.number?'标记 '+String(c.number).padStart(2,'0'):c.sourceId?'原标记':'自建卡');
         el.append(tag,h('div','mind-body',c.text||'双击写下想法'));front.append(el);
       }
       for(const side of ['n','ne','e','se','s','sw','w','nw']){
@@ -1142,12 +1196,11 @@ function openBoard({Graph,ui,h,toolIcon,uid,entry,title,marks,loaded,save,reload
     c.autoSize??=(c.w==null&&c.h==null)||(c.number===null&&c.w===268&&c.h===148);
     fitText(c);
   }
-  const fresh=marks.filter(m=>!seen.has(m.id));
+  const {fresh,updated}=reconcileMarks(cards,seen,marks);
   const cols=Math.max(1,Math.ceil(Math.sqrt(fresh.length*1.3)));
   let x=0,y=cards.length?Math.max(...cards.map(c=>c.y+height(c)))+gap:0,rowH=0,col=0;
   for(const m of fresh){
-    seen.add(m.id);
-    const c={id:uid(),number:m.number,text:m.text,autoSize:true};
+    const c={id:uid(),sourceId:m.id,sourceKey:m.sourceKey,number:m.number,text:m.text,autoSize:true};
     fitText(c);
     if(col&&(col>=cols||x+c.w>work.clientWidth-100)){
       x=0;y+=rowH+gap;rowH=0;col=0;
@@ -1158,7 +1211,7 @@ function openBoard({Graph,ui,h,toolIcon,uid,entry,title,marks,loaded,save,reload
   draw();select();placeView();
   if(!data||fresh.length||loaded.external) {
     if(cards.length)fit(cards);else changed();
-  }else if(loaded.legacy)changed();else status.textContent='已保存到 .canvas';
+  }else if(loaded.legacy||updated)changed();else status.textContent='已保存到 .canvas';
   dialog.focus();
   return {dispose,prepare:async()=>!drag&&await flush()};
 }

@@ -29,6 +29,9 @@ function validate(data) {
   const color=i=>i===undefined||hex(i)||Number.isInteger(i)&&i>=0&&i<=6;
   if(data.snap!==undefined&&(!data.snap||typeof data.snap.grid!=='boolean'||typeof data.snap.objects!=='boolean'))throw Error('吸附设置无效');
   for(const c of cards) {
+    if((c.sourceId!==undefined&&(!id(c.sourceId)||c.kind!==undefined))||
+       (c.sourceKey!==undefined&&(!c.sourceId||typeof c.sourceKey!=='string'||!/^[a-f0-9]{64}$/.test(c.sourceKey))))
+      throw Error('卡片来源无效');
     if(c.autoSize!==undefined&&typeof c.autoSize!=='boolean')throw Error('卡片尺寸模式无效');
     if(!color(c.color)||!['group','file','link',undefined].includes(c.kind)||
        (c.w!==undefined&&(!coord(c.w)||c.w<1))||(c.h!==undefined&&(!coord(c.h)||c.h<1)))throw Error('卡片样式无效');
@@ -74,10 +77,18 @@ function record(value){
   if(!value||Array.isArray(value)||typeof value!=='object')throw Error('白板结构无效');
   return value;
 }
+// 旧版只存了导入顺序。在辅助记录完整时按这份顺序恢复关联，
+// 不能依赖 Obsidian 中可能已经改变的节点叠放顺序。
+function legacySources(cards,seen){
+  const numbered=cards.filter(c=>c.number);
+  if(numbered.length!==seen?.length||cards.some(c=>c.sourceId))return new Map();
+  return new Map(numbered.map((c,i)=>[c.id,seen[i]]));
+}
 export function readCanvas(doc,meta={}){
   record(doc);record(meta);
   if((doc.nodes!==undefined&&!Array.isArray(doc.nodes))||(doc.edges!==undefined&&!Array.isArray(doc.edges)))throw Error('白板数组无效');
   if(meta.version!==undefined&&meta.version!==1)throw Error('辅助数据版本不支持');
+  const sources=legacySources(meta.cards??[],meta.seen);
   const notes=byId(meta.cards??[]),styles=byId(meta.links??[]);
   const cards=(doc.nodes??[]).map(n=>{
     const m=notes.get(n.id);
@@ -90,6 +101,11 @@ export function readCanvas(doc,meta={}){
     for(const [key,v] of [['x',n.x],['y',n.y],['w',n.width],['h',n.height]])
       if(m&&Math.round(m[key])===v)c[key]=m[key];
     if(n.type!=='text')c.kind=n.type;
+    else if(m?.sourceId!==undefined){
+      c.sourceId=m.sourceId;
+      if(m.sourceKey!==undefined)c.sourceKey=m.sourceKey;
+    }
+    else if(sources.has(n.id))c.sourceId=sources.get(n.id);
     if(n.type==='text') c.autoSize=!!m?.autoSize&&c.w===m.w&&c.h===m.h;
     if(n.color!=null)c.color=colorOf(n.color);
     return c;
@@ -125,7 +141,7 @@ function encodeCanvas(data,previous={}){
   const nodes=data.cards.map(c=>{
     const type=c.kind??'text',old=oldNodes.get(c.id);
     const w=c.w??268,h=c.h??148;
-    meta.cards.push({id:c.id,number:c.number,autoSize:c.autoSize??(type==='text'&&
+    meta.cards.push({id:c.id,number:c.number,sourceId:c.sourceId,sourceKey:c.sourceKey,autoSize:c.autoSize??(type==='text'&&
       (c.w==null&&c.h==null||c.number===null&&w===268&&h===148)),x:c.x,y:c.y,w,h});
     const field=({text:'text',group:'label',file:'file',link:'url'})[type];
     return {...(old?.type===type?old:{}),id:c.id,type,x:Math.round(c.x),y:Math.round(c.y),
@@ -188,7 +204,12 @@ async function snapshot(paths){
   if(raw===null){
     if(side!==null)throw Error('白板已被移动或删除，未覆盖');
     const legacy=await contents(paths.legacy);
-    return {raw,stamp,rev:legacy===null?'':'old-'+hash(legacy),data:legacy===null?null:validate(parseJSON(legacy))};
+    const data=legacy===null?null:validate(parseJSON(legacy));
+    if(data){
+      const sources=legacySources(data.cards,data.seen);
+      for(const c of data.cards)if(sources.has(c.id))c.sourceId=sources.get(c.id);
+    }
+    return {raw,stamp,rev:legacy===null?'':'old-'+hash(legacy),data};
   }
   const doc=parseJSON(raw),digest=hash(raw);
   const next=pending!==null?parseJSON(pending):null;

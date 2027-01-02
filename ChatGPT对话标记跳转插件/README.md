@@ -1,8 +1,8 @@
 # ChatGPT 对话标记跳转
 
-[下载 Windows x64 版 4.3.2](https://github.com/lanche0915/conversation-bookmarks/releases/download/v4.3.2/ChatGPT-Bookmarks-4.3.2-Setup-x64.exe) · [使用说明](./使用说明.md) · [发布说明](https://github.com/lanche0915/conversation-bookmarks/releases/tag/v4.3.2)
+[下载 Windows x64 版 4.3.3](https://github.com/lanche0915/conversation-bookmarks/releases/download/v4.3.3/ChatGPT-Bookmarks-4.3.3-Setup-x64.exe) · [使用说明](./使用说明.md) · [发布说明](https://github.com/lanche0915/conversation-bookmarks/releases/tag/v4.3.3)
 
-**4.3.2 更新**　安装和启动时会查找当前用户的开始菜单，找不到客户端时可手动选择 `ChatGPT.exe`。本版改进安装失败回滚和卸载清理，修复旧图标重新出现的问题。小窗口中的设置可单独滚动，底部齿轮始终可见。
+**4.3.3 更新**　重新标记同一处原文时，「整理思绪」会复用原卡片，保留改写的文字、位置和连线。不同位置的相同文字仍可分别标记，手动复制的卡片保持独立。
 
 安装包已内置脑图。打开面板，点底部齿轮 →「功能指南」，可按需开启截图、整理思绪与 Obsidian 接入。脑图可独立使用。设置中可选接入 Obsidian、选择已有仓库或指定位置自动建库。整理思绪可以[与 Obsidian 共用 .canvas 白板](./使用说明.md#和-obsidian-共用一份白板)。脑图支持[白板操作](./使用说明.md#在画布上操作)和[自选连线样式](./使用说明.md#设置连线样式)。面板顶部的白色拉手可回到第一轮，左下角可打开[整理思绪脑图](./使用说明.md#整理思绪)。
 
@@ -45,4 +45,4 @@ node .\检验\弹窗层级检验.mjs
 
 测试使用独立的浏览器目录和模拟对话。冷启动检验用无头浏览器代替客户端。显示缩放检验使用隐藏的退出弹窗，检查 100% 至 300% 的布局和当前屏幕的实际 DPI。
 
-安装包未签名。校验下载文件时，运行 `Get-FileHash .\ChatGPT-Bookmarks-4.3.2-Setup-x64.exe -Algorithm SHA256`，与[发布页的 SHA-256 校验值](https://github.com/lanche0915/conversation-bookmarks/releases/tag/v4.3.2)核对。
+安装包未签名。校验下载文件时，运行 `Get-FileHash .\ChatGPT-Bookmarks-4.3.3-Setup-x64.exe -Algorithm SHA256`，与[发布页的 SHA-256 校验值](https://github.com/lanche0915/conversation-bookmarks/releases/tag/v4.3.3)核对。

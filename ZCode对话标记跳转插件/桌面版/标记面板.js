@@ -1675,7 +1675,7 @@ button{font:inherit;color:inherit;cursor:pointer;background:none;border:0;paddin
     } catch (e) { console.warn('[对话标记] 高亮样式没能挂上', e); }
     const host = h('div');
     host.id = HOST_ID;
-    host.dataset.version = '4.3.2';
+    host.dataset.version = '4.3.3';
     const shadow = host.attachShadow({ mode: 'open' });
     try {
       const sheet = new CSSStyleSheet();
@@ -2200,7 +2200,7 @@ button{font:inherit;color:inherit;cursor:pointer;background:none;border:0;paddin
     if (typeof setupBoard === 'function') {
       ui.board=setupBoard({ui,h,toolIcon,uid,toast,token:cbkmImageKey,
         snapshot:()=>({conv:S.conv,title:groupName(S.conv,false),
-          marks:sortedMarks().map((m,i)=>({id:m.id,text:excerpt(m),number:i+1}))})});
+          marks:sortedMarks().map((m,i)=>({id:m.id,anchor:markKey(m),text:excerpt(m),number:i+1}))})});
     }
     ui.settings.addEventListener('click', () => {
       options.hidden=false;guide.hidden=true;how.setAttribute('aria-expanded','false');

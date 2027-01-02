@@ -115,7 +115,7 @@ try {
   await click('.cbkm-settings');await click('.cbkm-launcher');
   console.log('通过空面板和设置的功能指南，查看指引不启用功能、不检测外部应用');
   await mark(0,6);await mark(7,13);
-  const before=await stored();
+  let before=await stored();
   assert.equal(before[conv].length,2);
   await click('.cbkm-launcher');
   assert.ok(await page.ev(q('.cbkm-brain')+'.disabled'));
@@ -140,6 +140,31 @@ try {
   await click('.cbkm-brain');await saved();
   assert.ok(!await page.ev('!!'+q('.mind-obsidian')));
   await click('.mind-close');await wait('!'+q('.mind'));
+  // 复现旧脑图已保存，取消同一处高亮再标记后 ID 变化。原卡的位置和连线应保留。
+  const original=json(canvas()),oldMeta=json(aux());
+  assert.ok(oldMeta.cards.every(c=>c.sourceKey?.length===64&&c.sourceId));
+  assert.ok(original.nodes.every(n=>!('sourceKey' in n)&&!('sourceId' in n)));
+  for(const c of oldMeta.cards){delete c.sourceId;delete c.sourceKey;}
+  const reversed=readCanvas({...original,nodes:[...original.nodes].reverse()},oldMeta);
+  assert.equal(reversed.cards[0].sourceId,before[conv][1].id);
+  writeFileSync(aux(),JSON.stringify(oldMeta));
+  async function remark(a,b) {
+    await click('.cbkm-launcher');
+    await page.ev('getSelection().setBaseAndExtent(pTest.firstChild,'+a+',pTest.firstChild,'+b+');document.dispatchEvent(new MouseEvent("mouseup",{bubbles:true}))');
+    await wait(q('.cbkm-unmark')+'.offsetWidth>0');
+    await sleep(65);await click('.cbkm-unmark');await sleep(380);
+    await mark(a,b);
+    await click('.cbkm-launcher');await click('.cbkm-brain');await saved();
+    await click('.mind-close');await wait('!'+q('.mind'));
+  }
+  await remark(7,13);
+  const readded=await stored();
+  assert.notEqual(readded[conv][1].id,before[conv][1].id);
+  assert.deepEqual(json(canvas()),original);
+  assert.equal(file().cards[1].sourceId,readded[conv][1].id);
+  assert.ok(file().cards[1].sourceKey);
+  before=readded;
+  console.log('通过旧版脑图取消标记后重新标记同一句，复用原卡');
   await click('.cbkm-settings');await vault('enable');installed=true;
   await vault('detect');await page.shot('已接入.png');
   assert.ok(await page.ev(q('.cbkm-vault-badge')+'.textContent==="已接入"'));
@@ -355,6 +380,7 @@ try {
   await page.click(95,550);await press('a',2,'KeyA');assert.equal(await count(),3);
   await press('d',2,'KeyD');await saved();
   assert.equal(file().cards.length,6);assert.equal(file().links.length,4);
+  assert.ok(file().cards.slice(3).every(c=>!c.number&&!c.sourceId&&!c.sourceKey));
   await click('.mind-undo');
   await click('.mind-settings');await click('.mind-setting-locked');await press('Escape');
   await click(node);await press('Delete');assert.ok(await page.ev(q('.mind-add')+'.disabled'));
@@ -377,6 +403,16 @@ try {
   assert.equal(file().links.length,1);
   await click('.mind-close');await wait('!'+q('.mind'));
   console.log('通过移动、连线、调整端点、编辑、新建、缩放、删除、撤销、重做、增量导入和原标记隔离');
+  const edited=json(canvas());
+  await remark(0,6);
+  assert.deepEqual(json(canvas()),edited);
+  assert.equal(file().cards[0].number,1);
+  assert.notEqual(file().cards[0].sourceId,before[conv][0].id);
+  assert.equal(file().cards[0].sourceId,(await stored())[conv].find(m=>m.q===text.slice(0,6)).id);
+  await click('.cbkm-brain');await saved();
+  assert.deepEqual(json(canvas()),edited);
+  await click('.mind-close');await wait('!'+q('.mind'));
+  console.log('通过改写过的卡片重新标记、连线保留和多次重开');
   const {key}=await boards({type:'info'});
   const req={conv,key,type:'load'};
   const data=await boards(req);

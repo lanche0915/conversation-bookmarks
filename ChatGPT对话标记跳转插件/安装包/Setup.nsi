@@ -15,16 +15,16 @@ SetCompressor /SOLID zlib
 !define TITLE "ChatGPT 对话标记"
 !define UNKEY "Software\Microsoft\Windows\CurrentVersion\Uninstall\ChatGPTBookmarks"
 Name "${TITLE}"
-OutFile "..\ChatGPT-Bookmarks-4.3.2-Setup-x64.exe"
+OutFile "..\ChatGPT-Bookmarks-4.3.3-Setup-x64.exe"
 InstallDir "$LOCALAPPDATA\Programs\ChatGPTBookmarks"
 Icon "${WORK}\bookmark.ico"
 UninstallIcon "${WORK}\bookmark.ico"
-VIProductVersion "4.3.2.0"
+VIProductVersion "4.3.3.0"
 VIAddVersionKey "ProductName" "${TITLE}"
 VIAddVersionKey "FileDescription" "${TITLE} 安装程序"
-VIAddVersionKey "FileVersion" "4.3.2"
+VIAddVersionKey "FileVersion" "4.3.3"
 VIAddVersionKey "LegalCopyright" "兰彻"
-BrandingText "ChatGPT 对话标记 4.3.2"
+BrandingText "ChatGPT 对话标记 4.3.3"
 !define MUI_WELCOMEPAGE_TITLE "安装 ChatGPT 对话标记"
 !define MUI_WELCOMEPAGE_TEXT "请先安装 ChatGPT 客户端。找不到时可手动选择 ChatGPT.exe。升级前请先退出旧助手。$\r$\n$\r$\n安装会备份桌面和开始菜单入口，添加登录等待进程。卸载时还原快捷方式。$\r$\n$\r$\n助手使用本机调试通道，请仅在可信设备上使用。不会关闭应用或清除标记。"
 !insertmacro MUI_PAGE_WELCOME
@@ -133,7 +133,7 @@ Section
     Abort
   ${EndIf}
   WriteRegStr HKCU "${UNKEY}" "DisplayName" "${TITLE}"
-  WriteRegStr HKCU "${UNKEY}" "DisplayVersion" "4.3.2"
+  WriteRegStr HKCU "${UNKEY}" "DisplayVersion" "4.3.3"
   WriteRegStr HKCU "${UNKEY}" "DisplayIcon" "$INSTDIR\ChatGPTBookmarks.exe"
   WriteRegStr HKCU "${UNKEY}" "InstallLocation" "$INSTDIR"
   WriteRegStr HKCU "${UNKEY}" "UninstallString" '$\"$INSTDIR\Uninstall.exe$\"'
