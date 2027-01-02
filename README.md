@@ -2,16 +2,24 @@
 
 [返回兰彻的项目集](https://github.com/lanche0915/projects-of-lanche) · [DeepSeek Harness 插件](https://github.com/lanche0915/dsh-plugin-conversation-bookmarks)
 
-## Windows 版 4.3.1
+## Windows 版 4.3.2
 
 在长对话里选中一句话，记下当时的想法。以后点击摘录就能回到原文，也可以把整组摘录和想法保存成一份 Markdown 笔记。
 
 | Windows x64 客户端 | 安装包 | 说明与源码 |
 | --- | --- | --- |
-| ChatGPT | [下载 ChatGPT 4.3.1 安装包](https://github.com/lanche0915/conversation-bookmarks/releases/download/v4.3.1/ChatGPT-Bookmarks-4.3.1-Setup-x64.exe) | [使用说明](./ChatGPT对话标记跳转插件/使用说明.md) · [项目目录](./ChatGPT对话标记跳转插件/) |
-| ZCode | [下载 ZCode 4.3.1 安装包](https://github.com/lanche0915/conversation-bookmarks/releases/download/v4.3.1/ZCode-Bookmarks-4.3.1-Setup-x64.exe) | [使用说明](./ZCode对话标记跳转插件/使用说明.md) · [项目目录](./ZCode对话标记跳转插件/) |
+| ChatGPT（Codex） | [下载 ChatGPT 4.3.2 安装包](https://github.com/lanche0915/conversation-bookmarks/releases/download/v4.3.2/ChatGPT-Bookmarks-4.3.2-Setup-x64.exe) | [使用说明](./ChatGPT对话标记跳转插件/使用说明.md) · [项目目录](./ChatGPT对话标记跳转插件/) |
+| ZCode | [下载 ZCode 4.3.2 安装包](https://github.com/lanche0915/conversation-bookmarks/releases/download/v4.3.2/ZCode-Bookmarks-4.3.2-Setup-x64.exe) | [使用说明](./ZCode对话标记跳转插件/使用说明.md) · [项目目录](./ZCode对话标记跳转插件/) |
 
-[4.3.1 发布说明和 SHA-256 校验值](https://github.com/lanche0915/conversation-bookmarks/releases/tag/v4.3.1) · [ChatGPT 浏览器扩展 2.0](./ChatGPT对话标记跳转插件/使用说明.md#网页版) · [反馈问题](https://github.com/lanche0915/conversation-bookmarks/issues)
+[4.3.2 发布说明和 SHA-256 校验值](https://github.com/lanche0915/conversation-bookmarks/releases/tag/v4.3.2) · [ChatGPT 浏览器扩展 2.0](./ChatGPT对话标记跳转插件/使用说明.md#网页版) · [反馈问题](https://github.com/lanche0915/conversation-bookmarks/issues)
+
+### 4.3.2 更新内容
+
+- **安装失败时回滚。** 安装前先检查客户端和快捷方式。找不到客户端时可手动选择程序或取消安装。复制程序或更新快捷方式失败时，安装程序会尝试还原原有文件和入口。
+- **识别自定义安装位置。** 安装和启动时都会查找当前用户的开始菜单，支持仅在开始菜单中保留快捷方式的客户端。
+- **按本次安装前的状态还原图标。** 如果重装前已经删除桌面图标，卸载时不会从旧备份恢复它。
+- **修复同时卸载两个助手时的文件残留。** 卸载器会核对目标程序。文件被占用时先自动重试，仍无法删除时保留卸载入口，方便稍后继续。
+- **小窗口更容易返回。** 设置内容可以单独滚动，底部齿轮始终可见，点一下即可回到标记列表。
 
 ### 第一次使用
 
@@ -49,6 +57,8 @@
 助手使用仅限本机的调试通道，请只在可信设备上使用。若应用已经在运行，或通过旧任务栏固定项等其他入口启动，可能缺少启动参数。请在保存工作后正常退出一次，再从桌面应用图标打开。助手不会强制重启应用。
 
 ### 以前的版本
+
+[4.3.1](https://github.com/lanche0915/conversation-bookmarks/releases/tag/v4.3.1) 增加功能指南和可选的 Obsidian 双向编辑。
 
 [3.0](https://github.com/lanche0915/conversation-bookmarks/releases/tag/v3.0) 首次提供 ChatGPT 和 ZCode 双版本及 Markdown 导出。
 

@@ -107,23 +107,8 @@ async function freePort() {
 
 // 通过当前用户的安装记录查找应用。商店版更新时，WindowsApps 下的版本号会变化。
 async function launchInstalled() {
-  const exe = await powershell(`
-    $base = Join-Path $env:LOCALAPPDATA 'ChatGPTBookmarks'
-    $saved = Join-Path $base 'Original-Desktop.lnk'
-    $shortcut = if (Test-Path -LiteralPath $saved) {(New-Object -ComObject WScript.Shell).CreateShortcut($saved).TargetPath}
-    $default = Join-Path $env:LOCALAPPDATA 'Programs\\ChatGPT\\ChatGPT.exe'
-    $registered = (Get-ItemProperty 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\App Paths\\ChatGPT.exe' -ErrorAction SilentlyContinue).'(default)'
-    $menu = Join-Path ([Environment]::GetFolderPath('CommonPrograms')) 'ChatGPT.lnk'
-    $shared = if (Test-Path -LiteralPath $menu) {(New-Object -ComObject WScript.Shell).CreateShortcut($menu).TargetPath}
-    $store = $null
-    if ('ChatGPT' -eq 'ChatGPT') {
-      $pkg = Get-AppxPackage -Name OpenAI.Codex -ErrorAction SilentlyContinue | Select-Object -First 1
-      if ($pkg) { $store = Join-Path $pkg.InstallLocation 'app\\ChatGPT.exe' }
-    }
-    foreach ($file in @($store,$shortcut,$registered,$shared,$default,(Join-Path $env:ProgramFiles 'ChatGPT\\ChatGPT.exe'),'D:\\ChatGPT\\ChatGPT.exe')) {
-      if ($file -and [IO.Path]::GetFileName($file) -eq 'ChatGPT.exe' -and (Test-Path -LiteralPath $file -PathType Leaf)) { $file; break }
-    }
-  `);
+  const lookup = readFileSync(path.join(HERE,'定位客户端.ps1'),'utf8').replace(/^\uFEFF/,'');
+  const exe = await powershell(lookup + "\nFind-BookmarkClient 'ChatGPT' " + psQuote(path.dirname(HERE)));
   if (!exe) return null;
   const port = await freePort();
   const args = ['--remote-debugging-address=127.0.0.1', '--remote-debugging-port=' + port];

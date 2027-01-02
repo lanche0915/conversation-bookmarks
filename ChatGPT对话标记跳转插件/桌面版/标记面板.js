@@ -1572,7 +1572,7 @@ button{font:inherit;color:inherit;cursor:pointer;background:none;border:0;paddin
 .cbkm-panel{width:min(384px,calc(100vw - 16px));max-height:78vh}
 .cbkm-head{flex-wrap:wrap;gap:6px}
 .cbkm-settings[aria-expanded=true]{background:var(--hover);color:var(--fg)}
-.cbkm-prefs{padding:12px 14px;border-bottom:1px solid var(--line);font-size:13px;line-height:1.5}
+.cbkm-prefs{min-height:0;overflow-y:auto;overscroll-behavior:contain;padding:12px 14px;border-bottom:1px solid var(--line);font-size:13px;line-height:1.5}
 .cbkm-options-title{display:flex;align-items:center;justify-content:space-between;gap:8px}
 .cbkm-guide[hidden],.cbkm-options[hidden]{display:none}
 .cbkm-prefs .cbkm-guide small{margin:4px 0 10px}
@@ -1580,7 +1580,8 @@ button{font:inherit;color:inherit;cursor:pointer;background:none;border:0;paddin
 .cbkm-guide-item:is(:hover,:focus-visible){border-color:var(--muted)}
 .cbkm-guide-item span{display:block;font-size:12px;line-height:1.55;color:var(--muted);margin-top:3px}
 .cbkm-empty .cbkm-get-started{display:block;margin-top:12px;font-size:12px;padding:6px 10px}
-.cbkm-prefs:where(:not([hidden]))~.cbkm-list .cbkm-get-started{display:none}
+.cbkm-surface:has(.cbkm-prefs:not([hidden])){overflow:hidden}
+.cbkm-prefs:not([hidden])~:is(.cbkm-list,.cbkm-tabs){display:none}
 .cbkm-prefs strong{font-weight:600}
 .cbkm-prefs label{display:flex;align-items:center;gap:7px;cursor:pointer;margin-top:8px}
 .cbkm-prefs input{margin:0;accent-color:var(--fg);width:15px;height:15px}
@@ -1911,7 +1912,7 @@ button{font:inherit;color:inherit;cursor:pointer;background:none;border:0;paddin
     } catch (e) { console.warn('[对话标记] 高亮样式没能挂上', e); }
     const host = h('div');
     host.id = HOST_ID;
-    host.dataset.version = '4.3.1';
+    host.dataset.version = '4.3.2';
     const shadow = host.attachShadow({ mode: 'open' });
     try {
       const sheet = new CSSStyleSheet();
@@ -2380,7 +2381,7 @@ button{font:inherit;color:inherit;cursor:pointer;background:none;border:0;paddin
       guide.hidden=!open;
       how.setAttribute('aria-expanded',String(open));
       ui.placePanel();
-      ui.prefs.parentElement.scrollTop=0;
+      ui.prefs.scrollTop=0;
       if(target){
         target.scrollIntoView({block:'nearest'});
         target.focus({preventScroll:true});
@@ -2441,6 +2442,7 @@ button{font:inherit;color:inherit;cursor:pointer;background:none;border:0;paddin
     ui.settings.addEventListener('click', () => {
       options.hidden=false;guide.hidden=true;how.setAttribute('aria-expanded','false');
       ui.prefs.hidden = !ui.prefs.hidden;
+      if (!ui.prefs.hidden) ui.prefs.scrollTop=0;
       ui.settings.setAttribute('aria-expanded', String(!ui.prefs.hidden));
       if (!ui.prefs.hidden && !ui.change) readExitSetting();
       if (!ui.prefs.hidden) ui.board?.refresh();

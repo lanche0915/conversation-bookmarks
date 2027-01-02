@@ -85,10 +85,25 @@ try {
     assert.equal(await page.ev(q('.cbkm-brain span')+'.textContent'),'整理思绪');
     assert.ok(await page.ev(q('.cbkm-foot')+'.firstElementChild==='+q('.cbkm-brain')));
   }
+  // 小窗口下只让设置区滚动，列表和底部按钮不能随设置内容移出视口。
+  await page.session.send('Emulation.setDeviceMetricsOverride',{width:900,height:520,deviceScaleFactor:1,mobile:false});
+  await sleep(150);
   await click('.cbkm-launcher');await checkCount(0);
   await click('.cbkm-get-started');
   await wait(q('.cbkm-guide')+'.offsetWidth>0');
   await page.shot('功能指南.png');
+  const gearVisible=()=>page.ev('(()=>{const b='+q('.cbkm-settings')+',r=b.getBoundingClientRect();return b.contains(b.getRootNode().elementFromPoint(r.x+r.width/2,r.y+r.height/2))})()');
+  for(const edge of ['top','bottom']){
+    await page.ev(q('.cbkm-prefs')+'.scrollTop='+(edge==='top'?0:10000));
+    assert.ok(await gearVisible());
+  }
+  await click('.cbkm-settings');await wait(q('.cbkm-prefs')+'.hidden');
+  await page.session.send('Emulation.clearDeviceMetricsOverride');
+  await sleep(300);
+  if(!await page.ev(q('.cbkm-get-started')+'.offsetWidth')) await click('.cbkm-launcher');
+  await click('.cbkm-get-started');
+  console.log('通过小窗口下滚动功能指南并用固定齿轮返回');
+
   for(const [item,selector] of [['board','enable-board'],['shots','enable-shots'],['vault','vault-enable']]){
     await click('.cbkm-guide-'+item);
     await wait(q('.cbkm-'+selector)+'.offsetWidth>0');
